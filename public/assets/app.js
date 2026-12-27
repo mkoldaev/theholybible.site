@@ -1,4 +1,5 @@
 import { BROWSER_LOCALE_MAP, getUiStrings } from "./i18n.js";
+import { FullTextSearchIndex } from "./search_engine.js";
 
 const STORAGE_KEYS = {
   prefs: "thb_prefs_v1",
@@ -31,9 +32,13 @@ const state = {
   testamentFilter: "all",
   sidebarSearchQuery: "",
   sidebarSearchResults: [],
+  sidebarSearchTotal: 0,
+  sidebarSearchSpecs: [],
   sidebarSearchRendered: 0,
   searchScope: "all",
   searchResults: [],
+  searchTotal: 0,
+  searchSpecs: [],
   searchRenderedCount: 0,
   bookCache: new Map(), // `${lang}:${bookId}` -> bookJson
   metaCache: new Map(), // lang -> metaJson
@@ -194,22 +199,6 @@ function escapeHtml(str) {
     .replaceAll('"', "&quot;");
 }
 
-function normalizeForSearch(text, useYoNorm, isRtl) {
-  let s = text.normalize("NFKC").toLowerCase();
-  if (useYoNorm) {
-    s = s.replaceAll("ё", "е");
-  }
-  if (isRtl) {
-    s = s
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f\u0591-\u05c7\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed]/g, "")
-      .replace(/[أإآ]/g, "ا")
-      .replace(/ى/g, "ي")
-      .normalize("NFC");
-  }
-  return s;
-}
-
 function detectBrowserLang() {
   const navLangs = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || "en"];
   for (const raw of navLangs) {
@@ -347,27 +336,13 @@ async function loadBook(langCode, bookId) {
 
 async function loadSearchIndex(langCode) {
   if (state.searchCache.has(langCode)) return state.searchCache.get(langCode);
-  const raw = await fetchJson(`/data/${langCode}/search.json`);
-  const meta = await loadMeta(langCode);
-  const bookNames = new Map(meta.books.map((b) => [b.id, b.name]));
-  const flat = [];
-  for (const [bookId, chapters] of raw.b) {
-    const bookName = bookNames.get(bookId) || `Book ${bookId}`;
-    for (const [chNum, verses] of chapters) {
-      for (const [vNum, text] of verses) {
-        flat.push({
-          bookId,
-          bookName,
-          chapter: chNum,
-          verse: vNum,
-          text,
-          norm: normalizeForSearch(text, meta.useYoNorm, meta.isRtl),
-        });
-      }
-    }
-  }
-  state.searchCache.set(langCode, flat);
-  return flat;
+  const [raw, meta] = await Promise.all([
+    fetchJson(`/data/${langCode}/search.json`),
+    loadMeta(langCode),
+  ]);
+  const index = new FullTextSearchIndex(langCode, meta, raw);
+  state.searchCache.set(langCode, index);
+  return index;
 }
 
 // ==================== Navigation & Rendering ====================
@@ -867,28 +842,15 @@ async function runSidebarSearch() {
 
   if (state.sidebarSearchQuery.trim() !== rawQuery || state.langCode !== lang) return;
 
-  const terms = parseSearchTerms(rawQuery, state.meta.useYoNorm, state.meta.isRtl);
-  if (!terms.length) return;
-
-  const scope = state.testamentFilter;
-  const hits = [];
-  for (let i = 0; i < index.length; i++) {
-    const row = index[i];
-    if (scope === "book" && row.bookId !== state.bookId) continue;
-    if (scope === "ot" && row.bookId > 39) continue;
-    if (scope === "nt" && row.bookId <= 39) continue;
-
-    let ok = true;
-    for (let t = 0; t < terms.length; t++) {
-      if (!row.norm.includes(terms[t])) {
-        ok = false;
-        break;
-      }
-    }
-    if (ok) hits.push(row);
-  }
+  const { total, hits, highlightSpecs } = index.search(rawQuery, {
+    scope: state.testamentFilter,
+    currentBookId: state.bookId,
+    limit: 300,
+  });
 
   state.sidebarSearchResults = hits;
+  state.sidebarSearchTotal = total;
+  state.sidebarSearchSpecs = highlightSpecs;
   state.sidebarSearchRendered = 0;
   els.booksList.innerHTML = "";
   els.booksList.scrollTop = 0;
@@ -899,11 +861,11 @@ async function runSidebarSearch() {
     return;
   }
 
-  els.sidebarSearchStatus.textContent = state.ui.resultsCount.replace("{count}", String(hits.length));
-  renderMoreSidebarHits(rawQuery);
+  els.sidebarSearchStatus.textContent = state.ui.resultsCount.replace("{count}", String(total));
+  renderMoreSidebarHits(index);
 }
 
-function renderMoreSidebarHits(rawQuery) {
+function renderMoreSidebarHits(index) {
   const BATCH = 40;
   const start = state.sidebarSearchRendered;
   const end = Math.min(state.sidebarSearchResults.length, start + BATCH);
@@ -922,7 +884,7 @@ function renderMoreSidebarHits(rawQuery) {
     btn.dataset.verse = String(hit.verse);
     btn.innerHTML = `
       <div class="sidebar-hit-ref">${escapeHtml(hit.bookName)} ${hit.chapter}:${hit.verse}</div>
-      <div class="sidebar-hit-text">${highlightMatch(hit.text, rawQuery)}</div>`;
+      <div class="sidebar-hit-text">${index.highlightHtml(hit.text, state.sidebarSearchSpecs, escapeHtml)}</div>`;
     btn.addEventListener("click", () => {
       if (!isDesktop()) closeMobileSidebar();
       navigateTo(state.langCode, hit.bookId, hit.chapter, { verse: hit.verse });
@@ -936,7 +898,7 @@ function renderMoreSidebarHits(rawQuery) {
     moreBtn.type = "button";
     moreBtn.className = "sidebar-load-more";
     moreBtn.textContent = `${state.ui.loadMore} (${state.sidebarSearchResults.length - end})`;
-    moreBtn.addEventListener("click", () => renderMoreSidebarHits(rawQuery));
+    moreBtn.addEventListener("click", () => renderMoreSidebarHits(index));
     frag.appendChild(moreBtn);
   }
 
@@ -945,35 +907,6 @@ function renderMoreSidebarHits(rawQuery) {
 }
 
 // ==================== Full-Text Search ====================
-function parseSearchTerms(query, useYoNorm, isRtl) {
-  const normQ = normalizeForSearch(query.trim(), useYoNorm, isRtl);
-  const terms = [];
-  const regex = /"([^"]+)"|(\S+)/g;
-  let m;
-  while ((m = regex.exec(normQ)) !== null) {
-    const term = (m[1] || m[2] || "").trim();
-    if (term) terms.push(term);
-  }
-  return terms;
-}
-
-function highlightMatch(text, rawQuery) {
-  const escaped = escapeHtml(text);
-  const tokens = rawQuery
-    .trim()
-    .replace(/"/g, "")
-    .split(/\s+/)
-    .filter((t) => t.length >= 2)
-    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  if (!tokens.length) return escaped;
-  try {
-    const re = new RegExp(`(${tokens.join("|")})`, "giu");
-    return escaped.replace(re, "<mark>$1</mark>");
-  } catch {
-    return escaped;
-  }
-}
-
 async function runScriptureSearch() {
   const rawQuery = els.scriptureSearchInput.value.trim();
   if (!rawQuery) {
@@ -995,30 +928,17 @@ async function runScriptureSearch() {
     return;
   }
 
-  // Защита от устаревшего ввода во время загрузки
   if (els.scriptureSearchInput.value.trim() !== rawQuery || state.langCode !== lang) return;
 
-  const terms = parseSearchTerms(rawQuery, state.meta.useYoNorm, state.meta.isRtl);
-  if (!terms.length) return;
-
-  const hits = [];
-  for (let i = 0; i < index.length; i++) {
-    const row = index[i];
-    if (state.searchScope === "book" && row.bookId !== state.bookId) continue;
-    if (state.searchScope === "ot" && row.bookId > 39) continue;
-    if (state.searchScope === "nt" && row.bookId <= 39) continue;
-
-    let ok = true;
-    for (let t = 0; t < terms.length; t++) {
-      if (!row.norm.includes(terms[t])) {
-        ok = false;
-        break;
-      }
-    }
-    if (ok) hits.push(row);
-  }
+  const { total, hits, highlightSpecs } = index.search(rawQuery, {
+    scope: state.searchScope,
+    currentBookId: state.bookId,
+    limit: 300,
+  });
 
   state.searchResults = hits;
+  state.searchTotal = total;
+  state.searchSpecs = highlightSpecs;
   state.searchRenderedCount = 0;
   els.searchResults.innerHTML = "";
 
@@ -1028,11 +948,11 @@ async function runScriptureSearch() {
     return;
   }
 
-  els.searchStatus.textContent = state.ui.resultsCount.replace("{count}", String(hits.length));
-  renderMoreSearchHits(rawQuery);
+  els.searchStatus.textContent = state.ui.resultsCount.replace("{count}", String(total));
+  renderMoreSearchHits(index);
 }
 
-function renderMoreSearchHits(rawQuery) {
+function renderMoreSearchHits(index) {
   const BATCH = 50;
   const start = state.searchRenderedCount;
   const end = Math.min(state.searchResults.length, start + BATCH);
@@ -1048,7 +968,7 @@ function renderMoreSearchHits(rawQuery) {
     btn.className = "search-hit";
     btn.innerHTML = `
       <div class="search-hit-ref">${escapeHtml(hit.bookName)} ${hit.chapter}:${hit.verse}</div>
-      <div class="search-hit-text">${highlightMatch(hit.text, rawQuery)}</div>`;
+      <div class="search-hit-text">${index.highlightHtml(hit.text, state.searchSpecs, escapeHtml)}</div>`;
     btn.addEventListener("click", () => {
       closeModal("searchModal");
       navigateTo(state.langCode, hit.bookId, hit.chapter, { verse: hit.verse });
@@ -1062,7 +982,7 @@ function renderMoreSearchHits(rawQuery) {
     moreBtn.type = "button";
     moreBtn.className = "load-more-btn";
     moreBtn.textContent = `${state.ui.loadMore} (${state.searchResults.length - end})`;
-    moreBtn.addEventListener("click", () => renderMoreSearchHits(rawQuery));
+    moreBtn.addEventListener("click", () => renderMoreSearchHits(index));
     frag.appendChild(moreBtn);
   }
 
