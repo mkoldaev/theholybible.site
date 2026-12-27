@@ -1,5 +1,5 @@
 import { BROWSER_LOCALE_MAP, getUiStrings } from "./i18n.js";
-import { FullTextSearchIndex } from "./search_engine.js";
+import { FullTextSearchIndex } from "./search_engine.js?v=4";
 
 const STORAGE_KEYS = {
   prefs: "thb_prefs_v1",
