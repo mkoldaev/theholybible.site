@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;0,7..72,600;0,7..72,700;1,7..72,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/assets/styles.css?v=3">
+  <link rel="stylesheet" href="/assets/styles.css?v=4">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -69,6 +69,19 @@
             <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
           </svg>
           <span class="mini-badge hidden" id="bookmarksCountBadge">0</span>
+        </button>
+
+        <button class="icon-btn" id="btnOpenJ2me" type="button" aria-label="Download Java J2ME (.JAR / .JAD)" title="Java / J2ME (.JAR / .JAD)">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="2" width="12" height="20" rx="2"/>
+            <rect x="8.5" y="4.5" width="7" height="6" rx="0.8"/>
+            <line x1="9" y1="14" x2="9.01" y2="14"/>
+            <line x1="12" y1="14" x2="12.01" y2="14"/>
+            <line x1="15" y1="14" x2="15.01" y2="14"/>
+            <line x1="9" y1="17" x2="9.01" y2="17"/>
+            <line x1="12" y1="17" x2="12.01" y2="17"/>
+            <line x1="15" y1="17" x2="15.01" y2="17"/>
+          </svg>
         </button>
 
         <button class="icon-btn fullscreen-trigger" id="btnToggleFullscreen" type="button" aria-label="Fullscreen reading" title="Fullscreen (F)">
@@ -237,6 +250,21 @@
           <div class="sidebar-search-status hidden" id="sidebarSearchStatus"></div>
         </div>
         <div class="books-list" id="booksList"></div>
+        <div class="sidebar-footer">
+          <button type="button" class="sidebar-j2me-btn" id="btnSidebarJ2me">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="6" y="2" width="12" height="20" rx="2"/>
+              <rect x="8.5" y="4.5" width="7" height="6" rx="0.8"/>
+              <line x1="9" y1="14" x2="9.01" y2="14"/>
+              <line x1="12" y1="14" x2="12.01" y2="14"/>
+              <line x1="15" y1="14" x2="15.01" y2="14"/>
+              <line x1="9" y1="17" x2="9.01" y2="17"/>
+              <line x1="12" y1="17" x2="12.01" y2="17"/>
+              <line x1="15" y1="17" x2="15.01" y2="17"/>
+            </svg>
+            <span class="sidebar-j2me-text" id="sidebarJ2meLabel">Java / J2ME (.JAR / .JAD)</span>
+          </button>
+        </div>
       </aside>
 
       <main class="reader-stage" id="readerStage">
@@ -351,10 +379,24 @@
       </div>
     </div>
 
+    <!-- Модальное окно: Скачать Java / J2ME (.JAR / .JAD) для текущего языка -->
+    <div class="modal-overlay hidden" id="j2meModal" role="dialog" aria-modal="true" aria-label="Download Java J2ME">
+      <div class="modal-card modal-bookmarks">
+        <div class="modal-header">
+          <div>
+            <h2 class="modal-title" id="j2meModalTitle" data-i18n="j2meTitle">For basic feature phones (Java / J2ME)</h2>
+            <p class="modal-sub" id="j2meModalSub">Nokia 3110 / S40 &middot; .JAR + .JAD</p>
+          </div>
+          <button class="icon-btn modal-close" data-close-modal="j2meModal" type="button" aria-label="Close">&times;</button>
+        </div>
+        <div class="modal-body" id="j2meModalBody"></div>
+      </div>
+    </div>
+
     <!-- Уведомление (Toast) -->
     <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="/assets/app.js?v=6"></script>
+  <script type="module" src="/assets/app.js?v=7"></script>
 </body>
 </html>

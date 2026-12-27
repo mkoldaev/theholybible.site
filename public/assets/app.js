@@ -70,6 +70,9 @@ const els = {
   btnOpenAppearance: $("btnOpenAppearance"),
   btnOpenSearch: $("btnOpenSearch"),
   btnOpenBookmarks: $("btnOpenBookmarks"),
+  btnOpenJ2me: $("btnOpenJ2me"),
+  btnSidebarJ2me: $("btnSidebarJ2me"),
+  sidebarJ2meLabel: $("sidebarJ2meLabel"),
   btnToggleFullscreen: $("btnToggleFullscreen"),
   bookmarksCountBadge: $("bookmarksCountBadge"),
   sidebar: $("sidebar"),
@@ -128,6 +131,10 @@ const els = {
   searchResults: $("searchResults"),
   bookmarksModal: $("bookmarksModal"),
   bookmarksList: $("bookmarksList"),
+  j2meModal: $("j2meModal"),
+  j2meModalTitle: $("j2meModalTitle"),
+  j2meModalSub: $("j2meModalSub"),
+  j2meModalBody: $("j2meModalBody"),
   toast: $("toast"),
   metaThemeColor: $("metaThemeColor"),
 };
@@ -1302,6 +1309,19 @@ function bindEvents() {
     openModal("bookmarksModal");
   });
 
+  // J2ME Feature Phone Download Modal (topbar & sidebar)
+  const openJ2meDownloadModal = () => {
+    closeMobileSidebar();
+    renderJ2meModal(state.langCode);
+    openModal("j2meModal");
+  };
+  if (els.btnOpenJ2me) {
+    els.btnOpenJ2me.addEventListener("click", openJ2meDownloadModal);
+  }
+  if (els.btnSidebarJ2me) {
+    els.btnSidebarJ2me.addEventListener("click", openJ2meDownloadModal);
+  }
+
   // Close modals
   document.querySelectorAll("[data-close-modal]").forEach((btn) => {
     btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
@@ -1412,18 +1432,7 @@ function getJ2meVolumeLabel(kind) {
   return kind;
 }
 
-async function renderJ2meCard(langCode) {
-  if (!els.j2meCard) return;
-  const map = await ensureJ2meCatalog();
-  if (!map || state.langCode !== langCode) return;
-
-  const entry = map.get(langCode);
-  if (!entry || !entry.volumes || !entry.volumes.length) {
-    els.j2meCard.classList.add("hidden");
-    return;
-  }
-
-  // Показываем сначала тома <= 1 МБ (для Nokia 3110 / старых телефонов), затем полную Библию
+function buildJ2meVolumesHtml(langCode, entry) {
   const ordered = [...entry.volumes].sort((a, b) => {
     const aNokia = a.nokia3110 ? 0 : 1;
     const bNokia = b.nokia3110 ? 0 : 1;
@@ -1433,7 +1442,7 @@ async function renderJ2meCard(langCode) {
   });
 
   const codeEnc = encodeURIComponent(langCode);
-  const rowsHtml = ordered
+  return ordered
     .map((vol) => {
       const jarUrl = `/j2me/${codeEnc}/${encodeURIComponent(vol.jar)}`;
       const jadUrl = `/j2me/${codeEnc}/${encodeURIComponent(vol.jad)}`;
@@ -1457,8 +1466,56 @@ async function renderJ2meCard(langCode) {
         </div>`;
     })
     .join("");
+}
 
-  const nativeTitle = state.meta?.nativeName || entry.nativeName || langCode.toUpperCase();
+async function renderJ2meModal(langCode) {
+  if (!els.j2meModalBody) return;
+  const nativeTitle = state.meta?.nativeName || langCode.toUpperCase();
+  if (els.j2meModalTitle) els.j2meModalTitle.textContent = state.ui.j2meTitle;
+  if (els.j2meModalSub) els.j2meModalSub.textContent = `${nativeTitle} (${langCode.toUpperCase()}) · .JAR + .JAD`;
+  els.j2meModalBody.innerHTML = `<div class="empty-state">Loading...</div>`;
+
+  const map = await ensureJ2meCatalog();
+  const codeEnc = encodeURIComponent(langCode);
+  if (!map || !map.has(langCode)) {
+    els.j2meModalBody.innerHTML = `
+      <p class="j2me-modal-desc">${escapeHtml(state.ui.j2meDesc)}</p>
+      <div class="j2me-card-foot">
+        <a href="/j2me/simple.html#${codeEnc}">${escapeHtml(state.ui.j2meSimpleLink)} &rarr;</a>
+        <a href="/j2me/#${codeEnc}">${escapeHtml(state.ui.j2meAllLink)} &rarr;</a>
+      </div>`;
+    return;
+  }
+
+  const entry = map.get(langCode);
+  const rowsHtml = buildJ2meVolumesHtml(langCode, entry);
+  els.j2meModalBody.innerHTML = `
+    <p class="j2me-modal-desc">${escapeHtml(state.ui.j2meDesc)}</p>
+    <div class="j2me-vols">${rowsHtml}</div>
+    <div class="j2me-card-foot">
+      <a href="/j2me/simple.html#${codeEnc}">${escapeHtml(state.ui.j2meSimpleLink)} &rarr;</a>
+      <a href="/j2me/#${codeEnc}">${escapeHtml(state.ui.j2meAllLink)} &rarr;</a>
+    </div>`;
+}
+
+async function renderJ2meCard(langCode) {
+  const nativeTitle = state.meta?.nativeName || langCode.toUpperCase();
+  if (els.sidebarJ2meLabel) {
+    els.sidebarJ2meLabel.textContent = `${state.ui.j2meTitle} (${langCode.toUpperCase()})`;
+  }
+  if (!els.j2meCard) return;
+  const map = await ensureJ2meCatalog();
+  if (!map || state.langCode !== langCode) return;
+
+  const entry = map.get(langCode);
+  if (!entry || !entry.volumes || !entry.volumes.length) {
+    els.j2meCard.classList.add("hidden");
+    return;
+  }
+
+  const codeEnc = encodeURIComponent(langCode);
+  const rowsHtml = buildJ2meVolumesHtml(langCode, entry);
+
   els.j2meCard.innerHTML = `
     <div class="j2me-card-head">
       <span class="j2me-icon" aria-hidden="true">
