@@ -29,7 +29,9 @@ const state = {
   selectedVerse: null,
   expandedBookId: 1,
   testamentFilter: "all",
-  bookFilterQuery: "",
+  sidebarSearchQuery: "",
+  sidebarSearchResults: [],
+  sidebarSearchRendered: 0,
   searchScope: "all",
   searchResults: [],
   searchRenderedCount: 0,
@@ -63,7 +65,10 @@ const els = {
   bookmarksCountBadge: $("bookmarksCountBadge"),
   sidebar: $("sidebar"),
   sidebarBackdrop: $("sidebarBackdrop"),
-  bookFilterInput: $("bookFilterInput"),
+  sidebarSearchInput: $("sidebarSearchInput"),
+  btnClearSidebarSearch: $("btnClearSidebarSearch"),
+  sidebarSearchStatus: $("sidebarSearchStatus"),
+  tabCurrentBook: $("tabCurrentBook"),
   testamentTabs: $("testamentTabs"),
   booksList: $("booksList"),
   readerStage: $("readerStage"),
@@ -310,7 +315,7 @@ function applyUiTranslations() {
     const key = node.dataset.i18n;
     if (state.ui[key]) node.textContent = state.ui[key];
   });
-  els.bookFilterInput.placeholder = state.ui.filterBooksHint;
+  els.sidebarSearchInput.placeholder = state.ui.searchHint;
   els.langSearchInput.placeholder = state.ui.searchLangsHint;
   els.scriptureSearchInput.placeholder = state.ui.searchHint;
   els.langsCountSub.textContent = state.ui.languagesSubtitle.replace("{count}", String(state.languages.length));
@@ -428,9 +433,17 @@ async function navigateTo(langCode, bookId, chapter, { verse = null, replaceUrl 
 
   updateUrl(replaceUrl);
   saveLastPosition();
-  renderBooksList();
-  const activeBookRow = els.booksList.querySelector(".book-row.active");
-  if (activeBookRow) activeBookRow.scrollIntoView({ block: "nearest" });
+  if (state.sidebarSearchQuery.trim()) {
+    if (langChanged || state.testamentFilter === "book") {
+      runSidebarSearch();
+    } else {
+      highlightActiveSidebarHit();
+    }
+  } else {
+    renderBooksList();
+    const activeBookRow = els.booksList.querySelector(".book-row.active");
+    if (activeBookRow) activeBookRow.scrollIntoView({ block: "nearest" });
+  }
 
   try {
     const bookData = await loadBook(state.langCode, state.bookId);
@@ -514,11 +527,10 @@ function renderChapter(bookMeta, bookData) {
 
 function renderBooksList() {
   if (!state.meta) return;
-  const q = state.bookFilterQuery.trim().toLowerCase();
+  if (state.sidebarSearchQuery.trim()) return;
   const books = state.meta.books.filter((b) => {
     if (state.testamentFilter === "ot" && b.id > 39) return false;
     if (state.testamentFilter === "nt" && b.id <= 39) return false;
-    if (q && !b.name.toLowerCase().includes(q)) return false;
     return true;
   });
 
@@ -793,6 +805,145 @@ function renderLanguagesModal(query = "") {
   els.langsList.appendChild(frag);
 }
 
+// ==================== Sidebar Full-Text Search ====================
+function clearSidebarSearch() {
+  state.sidebarSearchQuery = "";
+  state.sidebarSearchResults = [];
+  state.sidebarSearchRendered = 0;
+  els.sidebarSearchInput.value = "";
+  els.btnClearSidebarSearch.classList.add("hidden");
+  els.sidebarSearchStatus.classList.add("hidden");
+  els.tabCurrentBook.classList.add("hidden");
+  if (state.testamentFilter === "book") {
+    state.testamentFilter = "all";
+    els.testamentTabs.querySelectorAll(".tab-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.testament === "all");
+    });
+  }
+  renderBooksList();
+}
+
+function highlightActiveSidebarHit() {
+  els.booksList.querySelectorAll(".sidebar-hit").forEach((el) => {
+    const isActive =
+      Number(el.dataset.book) === state.bookId &&
+      Number(el.dataset.chapter) === state.chapter &&
+      Number(el.dataset.verse) === state.targetVerse;
+    el.classList.toggle("active", isActive);
+  });
+}
+
+async function runSidebarSearch() {
+  const rawQuery = state.sidebarSearchQuery.trim();
+  const hasQuery = rawQuery.length > 0;
+  els.btnClearSidebarSearch.classList.toggle("hidden", !hasQuery);
+  els.tabCurrentBook.classList.toggle("hidden", !hasQuery);
+
+  if (!hasQuery) {
+    els.sidebarSearchStatus.classList.add("hidden");
+    if (state.testamentFilter === "book") {
+      state.testamentFilter = "all";
+      els.testamentTabs.querySelectorAll(".tab-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.testament === "all");
+      });
+    }
+    renderBooksList();
+    return;
+  }
+
+  const lang = state.langCode;
+  els.sidebarSearchStatus.classList.remove("hidden");
+  if (!state.searchCache.has(lang)) {
+    els.sidebarSearchStatus.textContent = state.ui.searchLoading;
+  }
+
+  let index;
+  try {
+    index = await loadSearchIndex(lang);
+  } catch {
+    els.sidebarSearchStatus.textContent = state.ui.loadError;
+    return;
+  }
+
+  if (state.sidebarSearchQuery.trim() !== rawQuery || state.langCode !== lang) return;
+
+  const terms = parseSearchTerms(rawQuery, state.meta.useYoNorm, state.meta.isRtl);
+  if (!terms.length) return;
+
+  const scope = state.testamentFilter;
+  const hits = [];
+  for (let i = 0; i < index.length; i++) {
+    const row = index[i];
+    if (scope === "book" && row.bookId !== state.bookId) continue;
+    if (scope === "ot" && row.bookId > 39) continue;
+    if (scope === "nt" && row.bookId <= 39) continue;
+
+    let ok = true;
+    for (let t = 0; t < terms.length; t++) {
+      if (!row.norm.includes(terms[t])) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) hits.push(row);
+  }
+
+  state.sidebarSearchResults = hits;
+  state.sidebarSearchRendered = 0;
+  els.booksList.innerHTML = "";
+  els.booksList.scrollTop = 0;
+
+  if (!hits.length) {
+    els.sidebarSearchStatus.textContent = state.ui.noResults;
+    els.booksList.innerHTML = `<div class="empty-state">${escapeHtml(state.ui.noResults)}</div>`;
+    return;
+  }
+
+  els.sidebarSearchStatus.textContent = state.ui.resultsCount.replace("{count}", String(hits.length));
+  renderMoreSidebarHits(rawQuery);
+}
+
+function renderMoreSidebarHits(rawQuery) {
+  const BATCH = 40;
+  const start = state.sidebarSearchRendered;
+  const end = Math.min(state.sidebarSearchResults.length, start + BATCH);
+
+  const oldMore = els.booksList.querySelector(".sidebar-load-more");
+  if (oldMore) oldMore.remove();
+
+  const frag = document.createDocumentFragment();
+  for (let i = start; i < end; i++) {
+    const hit = state.sidebarSearchResults[i];
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "sidebar-hit";
+    btn.dataset.book = String(hit.bookId);
+    btn.dataset.chapter = String(hit.chapter);
+    btn.dataset.verse = String(hit.verse);
+    btn.innerHTML = `
+      <div class="sidebar-hit-ref">${escapeHtml(hit.bookName)} ${hit.chapter}:${hit.verse}</div>
+      <div class="sidebar-hit-text">${highlightMatch(hit.text, rawQuery)}</div>`;
+    btn.addEventListener("click", () => {
+      if (!isDesktop()) closeMobileSidebar();
+      navigateTo(state.langCode, hit.bookId, hit.chapter, { verse: hit.verse });
+    });
+    frag.appendChild(btn);
+  }
+  state.sidebarSearchRendered = end;
+
+  if (end < state.sidebarSearchResults.length) {
+    const moreBtn = document.createElement("button");
+    moreBtn.type = "button";
+    moreBtn.className = "sidebar-load-more";
+    moreBtn.textContent = `${state.ui.loadMore} (${state.sidebarSearchResults.length - end})`;
+    moreBtn.addEventListener("click", () => renderMoreSidebarHits(rawQuery));
+    frag.appendChild(moreBtn);
+  }
+
+  els.booksList.appendChild(frag);
+  highlightActiveSidebarHit();
+}
+
 // ==================== Full-Text Search ====================
 function parseSearchTerms(query, useYoNorm, isRtl) {
   const normQ = normalizeForSearch(query.trim(), useYoNorm, isRtl);
@@ -952,15 +1103,33 @@ function bindEvents() {
   els.btnToggleSidebar.addEventListener("click", toggleSidebar);
   els.btnCloseSidebar.addEventListener("click", closeMobileSidebar);
   els.sidebarBackdrop.addEventListener("click", closeMobileSidebar);
-  els.btnOpenPicker.addEventListener("click", openSidebar);
+  els.btnOpenPicker.addEventListener("click", () => {
+    if (state.sidebarSearchQuery.trim()) clearSidebarSearch();
+    openSidebar();
+  });
   els.fsRefLabel.addEventListener("click", async () => {
     await exitFullscreen();
     openSidebar();
   });
 
-  els.bookFilterInput.addEventListener("input", () => {
-    state.bookFilterQuery = els.bookFilterInput.value;
-    renderBooksList();
+  let sidebarSearchDebounce;
+  els.sidebarSearchInput.addEventListener("focus", () => {
+    loadSearchIndex(state.langCode).catch(() => {});
+  });
+  els.sidebarSearchInput.addEventListener("input", () => {
+    state.sidebarSearchQuery = els.sidebarSearchInput.value;
+    clearTimeout(sidebarSearchDebounce);
+    sidebarSearchDebounce = setTimeout(runSidebarSearch, 180);
+  });
+  els.sidebarSearchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && state.sidebarSearchQuery) {
+      e.stopPropagation();
+      clearSidebarSearch();
+    }
+  });
+  els.btnClearSidebarSearch.addEventListener("click", () => {
+    clearSidebarSearch();
+    els.sidebarSearchInput.focus();
   });
 
   els.testamentTabs.addEventListener("click", (e) => {
@@ -968,7 +1137,11 @@ function bindEvents() {
     if (!btn) return;
     state.testamentFilter = btn.dataset.testament;
     els.testamentTabs.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
-    renderBooksList();
+    if (state.sidebarSearchQuery.trim()) {
+      runSidebarSearch();
+    } else {
+      renderBooksList();
+    }
   });
 
   // Chapter navigation
@@ -1164,12 +1337,20 @@ function bindEvents() {
     renderLanguagesModal(els.langSearchInput.value);
   });
 
-  // Search Modal
+  // Search trigger -> sidebar search when normal, modal when fullscreen
   els.btnOpenSearch.addEventListener("click", () => {
-    openModal("searchModal");
-    els.searchStatus.textContent = els.scriptureSearchInput.value.trim() ? els.searchStatus.textContent : state.ui.searchTip;
-    setTimeout(() => els.scriptureSearchInput.focus(), 40);
-    // Предзагрузка индекса поиска в фоне при открытии окна
+    if (state.isFullscreen) {
+      openModal("searchModal");
+      els.searchStatus.textContent = els.scriptureSearchInput.value.trim() ? els.searchStatus.textContent : state.ui.searchTip;
+      setTimeout(() => els.scriptureSearchInput.focus(), 40);
+      loadSearchIndex(state.langCode).catch(() => {});
+      return;
+    }
+    openSidebar();
+    setTimeout(() => {
+      els.sidebarSearchInput.focus();
+      els.sidebarSearchInput.select();
+    }, 50);
     loadSearchIndex(state.langCode).catch(() => {});
   });
 

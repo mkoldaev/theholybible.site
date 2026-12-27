@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;0,7..72,600;0,7..72,700;1,7..72,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/assets/styles.css?v=1">
+  <link rel="stylesheet" href="/assets/styles.css?v=2">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -221,13 +221,20 @@
             </button>
           </div>
           <div class="sidebar-search-wrap">
-            <input type="search" id="bookFilterInput" class="sidebar-input" placeholder="Filter books..." autocomplete="off">
+            <svg class="sidebar-search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input type="search" id="sidebarSearchInput" class="sidebar-input" placeholder="Search scripture..." autocomplete="off">
+            <button type="button" id="btnClearSidebarSearch" class="sidebar-search-clear hidden" aria-label="Clear search">&times;</button>
           </div>
           <div class="testament-tabs" id="testamentTabs">
             <button type="button" class="tab-btn active" data-testament="all" data-i18n="allBible">All</button>
             <button type="button" class="tab-btn" data-testament="ot" data-i18n="oldTestament">Old Testament</button>
             <button type="button" class="tab-btn" data-testament="nt" data-i18n="newTestament">New Testament</button>
+            <button type="button" class="tab-btn hidden" id="tabCurrentBook" data-testament="book" data-i18n="currentBook">This book</button>
           </div>
+          <div class="sidebar-search-status hidden" id="sidebarSearchStatus"></div>
         </div>
         <div class="books-list" id="booksList"></div>
       </aside>
@@ -344,6 +351,6 @@
     <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="/assets/app.js?v=1"></script>
+  <script type="module" src="/assets/app.js?v=2"></script>
 </body>
 </html>

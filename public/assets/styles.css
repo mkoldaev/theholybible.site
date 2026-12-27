@@ -27,7 +27,7 @@
   --reader-line-height: 1.75;
   --reader-max-width: 740px;
   --topbar-height: 58px;
-  --sidebar-width: 316px;
+  --sidebar-width: 326px;
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 18px;
@@ -329,6 +329,53 @@ html[dir="rtl"] body.sidebar-collapsed .sidebar {
   color: var(--text-muted);
 }
 
+.sidebar-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.sidebar-search-icon {
+  position: absolute;
+  inset-inline-start: 11px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.sidebar-input {
+  padding-inline-start: 33px !important;
+  padding-inline-end: 30px !important;
+}
+
+.sidebar-search-clear {
+  position: absolute;
+  inset-inline-end: 6px;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 999px;
+  background: var(--surface-elevated);
+  color: var(--text-muted);
+  font-size: 16px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.sidebar-search-clear:hover {
+  color: var(--text);
+  background: var(--divider);
+}
+
+.sidebar-search-status {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  padding: 2px 2px 0;
+}
+
 .sidebar-input,
 .modal-input {
   width: 100%;
@@ -349,12 +396,13 @@ html[dir="rtl"] body.sidebar-collapsed .sidebar {
 }
 
 .testament-tabs {
-  display: grid;
-  grid-template-columns: auto 1fr 1fr;
+  display: flex;
+  flex-wrap: wrap;
   gap: 4px;
 }
 
 .tab-btn {
+  flex: 1 1 auto;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
@@ -383,6 +431,63 @@ html[dir="rtl"] body.sidebar-collapsed .sidebar {
   overflow-y: auto;
   padding: 8px;
   overscroll-behavior: contain;
+}
+
+.sidebar-hit {
+  width: 100%;
+  display: block;
+  text-align: start;
+  padding: 10px 11px;
+  margin-bottom: 6px;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.sidebar-hit:hover {
+  border-color: var(--accent);
+  background: var(--surface-elevated);
+}
+
+.sidebar-hit.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.sidebar-hit-ref {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: 3px;
+}
+
+.sidebar-hit-text {
+  font-family: var(--reader-font);
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.sidebar-hit-text mark {
+  background: var(--match-bg);
+  color: var(--match-text);
+  padding: 0 2px;
+  border-radius: 3px;
+}
+
+.sidebar-load-more {
+  width: 100%;
+  margin: 4px 0 8px;
+  height: 36px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 .book-group {
