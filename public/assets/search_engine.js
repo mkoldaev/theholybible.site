@@ -13,8 +13,13 @@
  *  - Умная подсветка всех найденных словоформ в оригинальном тексте стиха
  */
 
-const CJK_LANGS = new Set(["zh", "jap", "th", "lo", "km", "my"]);
-const SLAVIC_STEM_LANGS = new Set(["ru", "uk", "be", "cu", "bg", "sr", "mk"]);
+const NO_SPACE_LANGS = new Set(["zh", "jap", "th", "lo", "km", "my"]);
+const TRIGRAM_LANGS = new Set(["zh", "jap", "th", "lo", "km", "my", "ko"]);
+const SLAVIC_CYR_LANGS = new Set(["ru", "uk", "be", "cu", "bg", "sr", "mk"]);
+const SLAVIC_LAT_LANGS = new Set(["pl", "cs", "sk", "hr", "bs", "sl"]);
+const GERMANIC_LANGS = new Set(["de", "du", "sv", "no", "da", "af", "is"]);
+const ROMANCE_LANGS = new Set(["es", "pt", "fr", "it", "ro", "ca", "gl", "la"]);
+const ARABIC_SCRIPT_LANGS = new Set(["ara", "fa", "ur", "ps", "sd", "ug"]);
 
 const RU_VOWELS = new Set(["а", "е", "и", "о", "у", "ы", "э", "ю", "я"]);
 
@@ -188,9 +193,80 @@ export function stemEnglish(word) {
   return w;
 }
 
+function stemBySuffixList(word, suffixes, minRoot = 3) {
+  for (let i = 0; i < suffixes.length; i++) {
+    const s = suffixes[i];
+    if (word.length - s.length >= minRoot && word.endsWith(s)) {
+      return word.slice(0, word.length - s.length);
+    }
+  }
+  return word;
+}
+
+const SLAVIC_LAT_SUFFIXES = [
+  "ościami", "ościach", "eniem", "aniem", "ami", "ach", "owi", "ego", "emu",
+  "ych", "ich", "ość", "osc", "nie", "ów", "ow", "om", "em", "am", "ie",
+  "ej", "im", "ym", "ów", "a", "e", "i", "o", "u", "y",
+];
+const GERMANIC_SUFFIXES = [
+  "ungen", "heiten", "keiten", "igkeit", "lich", "isch", "heit", "keit",
+  "ung", "ern", "end", "est", "ten", "tet", "ede", "ene", "ing", "en",
+  "er", "es", "te", "et", "st", "de", "e", "n", "s",
+];
+const ROMANCE_SUFFIXES = [
+  "amiento", "imiento", "aciones", "iciones", "amento", "imento", "mente",
+  "iendo", "ando", "endo", "ieron", "aron", "aban", "amos", "emos", "imos",
+  "ation", "ition", "ions", "aient", "ais", "ait", "ent", "ons", "ez",
+  "es", "os", "as", "is", "ar", "er", "ir", "o", "a", "e", "s",
+];
+
+function stemArabicScript(word) {
+  let w = word;
+  // Снятие частых арабских префиксов (артикль ال + союзы)
+  for (const p of ["وال", "بال", "كال", "فال", "لل", "ال"]) {
+    if (w.startsWith(p) && w.length - p.length >= 3) {
+      w = w.slice(p.length);
+      break;
+    }
+  }
+  if ((w.startsWith("و") || w.startsWith("ف") || w.startsWith("ب") || w.startsWith("ل")) && w.length >= 5) {
+    w = w.slice(1);
+  }
+  // Типовые суффиксы
+  for (const s of ["ون", "ين", "ات", "ان", "هم", "كم", "ها", "نا", "يه", "ه", "ي", "ت"]) {
+    if (w.endsWith(s) && w.length - s.length >= 3) {
+      w = w.slice(0, w.length - s.length);
+      break;
+    }
+  }
+  return w;
+}
+
+function stemHebrew(word) {
+  let w = word;
+  for (const p of ["וה", "בה", "לה", "מה", "כה", "שה", "ה", "ו", "ב", "ל", "כ", "מ", "ש"]) {
+    if (w.startsWith(p) && w.length - p.length >= 3) {
+      w = w.slice(p.length);
+      break;
+    }
+  }
+  for (const s of ["ים", "ות", "יהם", "יכם", "הם", "כם", "נו", "ה", "י"]) {
+    if (w.endsWith(s) && w.length - s.length >= 3) {
+      w = w.slice(0, w.length - s.length);
+      break;
+    }
+  }
+  return w;
+}
+
 export function stemToken(token, langCode) {
-  if (SLAVIC_STEM_LANGS.has(langCode)) return stemRussian(token);
+  if (SLAVIC_CYR_LANGS.has(langCode)) return stemRussian(token);
   if (langCode === "en") return stemEnglish(token);
+  if (SLAVIC_LAT_LANGS.has(langCode)) return stemBySuffixList(token, SLAVIC_LAT_SUFFIXES, 3);
+  if (GERMANIC_LANGS.has(langCode)) return stemBySuffixList(token, GERMANIC_SUFFIXES, 3);
+  if (ROMANCE_LANGS.has(langCode)) return stemBySuffixList(token, ROMANCE_SUFFIXES, 3);
+  if (ARABIC_SCRIPT_LANGS.has(langCode)) return stemArabicScript(token);
+  if (langCode === "heb") return stemHebrew(token);
   return token;
 }
 
@@ -214,15 +290,21 @@ export function normalizeText(text, { useYoNorm = false, isRtl = false } = {}) {
 }
 
 const WORD_RE = /[\p{L}\p{N}]+/gu;
+const NO_SPACE_CHAR_RE = /[\u3040-\u30ff\u3400-\u9fff\u0e00-\u0e7f\u0e80-\u0eff\u1000-\u109f\u1780-\u17ff]/;
 
-export function tokenizeNormalized(normText, isCjk) {
+export function tokenizeNormalized(normText, isNoSpace) {
   const matches = normText.match(WORD_RE);
   if (!matches) return [];
-  if (!isCjk) return matches;
+  if (!isNoSpace) return matches;
   const out = [];
   for (const m of matches) {
-    if (/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f]/.test(m)) {
-      for (const ch of m) out.push(ch);
+    if (NO_SPACE_CHAR_RE.test(m)) {
+      const chars = Array.from(m);
+      // Для безпробельных письменностей (zh/jap/th/lo/km/my) индексируем символы и биграммы
+      for (let i = 0; i < chars.length; i++) {
+        out.push(chars[i]);
+        if (i + 1 < chars.length) out.push(chars[i] + chars[i + 1]);
+      }
     } else {
       out.push(m);
     }
@@ -246,7 +328,8 @@ export class FullTextSearchIndex {
     this.langCode = langCode;
     this.useYoNorm = Boolean(meta.useYoNorm);
     this.isRtl = Boolean(meta.isRtl);
-    this.isCjk = CJK_LANGS.has(langCode);
+    this.isCjk = NO_SPACE_LANGS.has(langCode);
+    this.isTrigram = TRIGRAM_LANGS.has(langCode);
 
     const bookNames = new Map(meta.books.map((b) => [b.id, b.name]));
     const docs = [];
@@ -446,12 +529,16 @@ export class FullTextSearchIndex {
       }
     }
 
-    // 4. Подстрочный фоллбек для CJK/агглютинативных языков или если по словарю ничего не найдено (слово >= 3 букв)
-    if ((this.isCjk || scores.size === 0) && term.word.length >= (this.isCjk ? 1 : 3)) {
-      const needle = term.stem.length >= 3 ? term.stem : term.word;
+    // 4. Универсальный фоллбек для всех 110 языков:
+    //    - для trigram/безпробельных языков (zh/jap/ko/th/lo/km/my) ищем подстроку напрямую
+    //    - для редких/агглютинативных языков, если по точному/стемму ничего не нашлось — ищем по укороченному корню и подстроке
+    if (this.isTrigram || (scores.size === 0 && term.word.length >= 3)) {
+      const needle = this.isTrigram
+        ? term.word
+        : (term.stem.length >= 3 ? term.stem : term.word.slice(0, Math.max(3, term.word.length - 2)));
       for (let i = 0; i < docs.length; i++) {
         if (docs[i].norm.includes(needle)) {
-          if (!scores.has(i)) scores.set(i, 0.55);
+          if (!scores.has(i)) scores.set(i, this.isTrigram ? 0.9 : 0.55);
         }
       }
     }
@@ -624,7 +711,7 @@ export class FullTextSearchIndex {
             matched = true;
             break;
           }
-          if (this.isCjk && normTok.includes(t.word)) { matched = true; break; }
+          if (this.isTrigram && normTok.includes(t.word)) { matched = true; break; }
         }
         if (matched) {
           spans.push([m.index, m.index + rawTok.length]);
