@@ -1,4 +1,4 @@
-import { BROWSER_LOCALE_MAP, getUiStrings } from "./i18n.js";
+import { BROWSER_LOCALE_MAP, getUiStrings } from "./i18n.js?v=2";
 import { FullTextSearchIndex } from "./search_engine.js?v=4";
 
 const STORAGE_KEYS = {
@@ -48,6 +48,8 @@ const state = {
   isFullscreen: false,
   hudTimer: null,
   ui: getUiStrings("en"),
+  j2meCatalogMap: null,
+  j2meCatalogPromise: null,
 };
 
 // ==================== DOM Elements ====================
@@ -56,6 +58,7 @@ const els = {
   brandLink: $("brandLink"),
   brandTitle: $("brandTitle"),
   footerJ2meLink: $("footerJ2meLink"),
+  j2meCard: $("j2meCard"),
   currentRefLabel: $("currentRefLabel"),
   currentLangLabel: $("currentLangLabel"),
   btnToggleSidebar: $("btnToggleSidebar"),
@@ -402,6 +405,7 @@ async function navigateTo(langCode, bookId, chapter, { verse = null, replaceUrl 
     if (els.footerJ2meLink) {
       els.footerJ2meLink.href = `/j2me/#${encodeURIComponent(state.langCode)}`;
     }
+    renderJ2meCard(langCode);
   }
 
   const bookMeta = getBookMeta(bookId) || state.meta.books[0];
@@ -1377,6 +1381,111 @@ function bindEvents() {
 }
 
 // ==================== Bootstrap ====================
+async function ensureJ2meCatalog() {
+  if (state.j2meCatalogMap) return state.j2meCatalogMap;
+  if (!state.j2meCatalogPromise) {
+    state.j2meCatalogPromise = fetchJson("/j2me/catalog.json")
+      .then((cat) => {
+        const map = new Map();
+        for (const item of cat.languages || []) {
+          map.set(item.code, item);
+        }
+        state.j2meCatalogMap = map;
+        return map;
+      })
+      .catch(() => null);
+  }
+  return state.j2meCatalogPromise;
+}
+
+function formatJ2meSize(bytes) {
+  const kb = bytes / 1024;
+  return kb >= 1024 ? `${(kb / 1024).toFixed(2)} MB` : `${Math.round(kb)} KB`;
+}
+
+function getJ2meVolumeLabel(kind) {
+  if (kind === "full") return state.ui.j2meFull;
+  if (kind === "ot") return `${state.ui.oldTestament} (39)`;
+  if (kind === "nt") return `${state.ui.newTestament} (27)`;
+  if (kind === "ot1") return state.ui.j2meOt1;
+  if (kind === "ot2") return state.ui.j2meOt2;
+  return kind;
+}
+
+async function renderJ2meCard(langCode) {
+  if (!els.j2meCard) return;
+  const map = await ensureJ2meCatalog();
+  if (!map || state.langCode !== langCode) return;
+
+  const entry = map.get(langCode);
+  if (!entry || !entry.volumes || !entry.volumes.length) {
+    els.j2meCard.classList.add("hidden");
+    return;
+  }
+
+  // Показываем сначала тома <= 1 МБ (для Nokia 3110 / старых телефонов), затем полную Библию
+  const ordered = [...entry.volumes].sort((a, b) => {
+    const aNokia = a.nokia3110 ? 0 : 1;
+    const bNokia = b.nokia3110 ? 0 : 1;
+    if (aNokia !== bNokia) return aNokia - bNokia;
+    const order = { full: 0, ot: 1, ot1: 1, ot2: 2, nt: 3 };
+    return (order[a.kind] ?? 9) - (order[b.kind] ?? 9);
+  });
+
+  const codeEnc = encodeURIComponent(langCode);
+  const rowsHtml = ordered
+    .map((vol) => {
+      const jarUrl = `/j2me/${codeEnc}/${encodeURIComponent(vol.jar)}`;
+      const jadUrl = `/j2me/${codeEnc}/${encodeURIComponent(vol.jad)}`;
+      const badge = vol.nokia3110
+        ? `<span class="j2me-nokia-badge">${escapeHtml(state.ui.j2meNokia)}</span>`
+        : "";
+      const primaryCls = vol.nokia3110 ? " primary" : "";
+      return `
+        <div class="j2me-vol-row">
+          <div class="j2me-vol-info">
+            <span class="j2me-vol-name">${escapeHtml(getJ2meVolumeLabel(vol.kind))}</span>
+            <span class="j2me-vol-meta">
+              <span>${escapeHtml(formatJ2meSize(vol.size))}</span>
+              ${badge}
+            </span>
+          </div>
+          <div class="j2me-vol-actions">
+            <a class="j2me-dl-btn${primaryCls}" href="${jarUrl}" download title="${escapeHtml(vol.jar)}">&darr; .JAR</a>
+            <a class="j2me-dl-btn" href="${jadUrl}" download title="${escapeHtml(vol.jad)}">&darr; .JAD</a>
+          </div>
+        </div>`;
+    })
+    .join("");
+
+  const nativeTitle = state.meta?.nativeName || entry.nativeName || langCode.toUpperCase();
+  els.j2meCard.innerHTML = `
+    <div class="j2me-card-head">
+      <span class="j2me-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="6" y="2" width="12" height="20" rx="2"/>
+          <rect x="8.5" y="4.5" width="7" height="6" rx="0.8"/>
+          <line x1="9" y1="14" x2="9.01" y2="14"/>
+          <line x1="12" y1="14" x2="12.01" y2="14"/>
+          <line x1="15" y1="14" x2="15.01" y2="14"/>
+          <line x1="9" y1="17" x2="9.01" y2="17"/>
+          <line x1="12" y1="17" x2="12.01" y2="17"/>
+          <line x1="15" y1="17" x2="15.01" y2="17"/>
+        </svg>
+      </span>
+      <div>
+        <h2 class="j2me-title">${escapeHtml(state.ui.j2meTitle)} &mdash; ${escapeHtml(nativeTitle)}</h2>
+        <p class="j2me-desc">${escapeHtml(state.ui.j2meDesc)}</p>
+      </div>
+    </div>
+    <div class="j2me-vols">${rowsHtml}</div>
+    <div class="j2me-card-foot">
+      <a href="/j2me/simple.html#${codeEnc}">${escapeHtml(state.ui.j2meSimpleLink)} &rarr;</a>
+      <a href="/j2me/#${codeEnc}">${escapeHtml(state.ui.j2meAllLink)} &rarr;</a>
+    </div>`;
+  els.j2meCard.classList.remove("hidden");
+}
+
 async function init() {
   applyPrefs();
   updateBookmarkBadge();
