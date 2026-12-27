@@ -55,6 +55,7 @@ const $ = (id) => document.getElementById(id);
 const els = {
   brandLink: $("brandLink"),
   brandTitle: $("brandTitle"),
+  footerJ2meLink: $("footerJ2meLink"),
   currentRefLabel: $("currentRefLabel"),
   currentLangLabel: $("currentLangLabel"),
   btnToggleSidebar: $("btnToggleSidebar"),
@@ -398,6 +399,9 @@ async function navigateTo(langCode, bookId, chapter, { verse = null, replaceUrl 
     applyUiTranslations();
     els.brandTitle.textContent = state.meta.iconLabel || "The Holy Bible";
     els.currentLangLabel.innerHTML = `<span class="lang-full-text">${escapeHtml(state.meta.nativeName)}</span><span class="lang-short-code">${escapeHtml(state.langCode.toUpperCase())}</span>`;
+    if (els.footerJ2meLink) {
+      els.footerJ2meLink.href = `/j2me/#${encodeURIComponent(state.langCode)}`;
+    }
   }
 
   const bookMeta = getBookMeta(bookId) || state.meta.books[0];

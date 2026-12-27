@@ -12,7 +12,7 @@ if [ ! -f "$ROOT_DIR/public/data/languages.json" ] || [ ! -d "$ROOT_DIR/public/d
 fi
 
 echo "Синхронизация файлов сайта на $REMOTE_HOST:$REMOTE_WEB_DIR ..."
-rsync -az --delete --info=stats2 \
+rsync -az --delete --exclude=/j2me/ --stats \
   "$ROOT_DIR/public/" \
   "$REMOTE_HOST:$REMOTE_WEB_DIR/"
 
