@@ -1,0 +1,1313 @@
+import { BROWSER_LOCALE_MAP, getUiStrings } from "./i18n.js";
+
+const STORAGE_KEYS = {
+  prefs: "thb_prefs_v1",
+  lastPos: "thb_last_pos_v1",
+  bookmarks: "thb_bookmarks_v1",
+};
+
+const DEFAULT_PREFS = {
+  fontSize: 20,
+  fontFamily: "serif", // serif | sans
+  lineHeight: 1.75,
+  width: "medium", // narrow | medium | wide | full
+  verseLayout: "lines", // lines | paragraph
+  theme: "paper", // paper | light | dark | system
+};
+
+const WIDTH_CYCLE = ["narrow", "medium", "wide", "full"];
+const THEME_CYCLE = ["paper", "light", "dark"];
+
+const state = {
+  languages: [],
+  langsByCode: new Map(),
+  langCode: "en",
+  meta: null,
+  bookId: 1,
+  chapter: 1,
+  targetVerse: null,
+  selectedVerse: null,
+  expandedBookId: 1,
+  testamentFilter: "all",
+  bookFilterQuery: "",
+  searchScope: "all",
+  searchResults: [],
+  searchRenderedCount: 0,
+  bookCache: new Map(), // `${lang}:${bookId}` -> bookJson
+  metaCache: new Map(), // lang -> metaJson
+  searchCache: new Map(), // lang -> flat index array
+  prefs: loadPrefs(),
+  bookmarks: loadBookmarks(),
+  isFullscreen: false,
+  hudTimer: null,
+  ui: getUiStrings("en"),
+};
+
+// ==================== DOM Elements ====================
+const $ = (id) => document.getElementById(id);
+const els = {
+  brandLink: $("brandLink"),
+  brandTitle: $("brandTitle"),
+  currentRefLabel: $("currentRefLabel"),
+  currentLangLabel: $("currentLangLabel"),
+  btnToggleSidebar: $("btnToggleSidebar"),
+  btnCloseSidebar: $("btnCloseSidebar"),
+  btnOpenPicker: $("btnOpenPicker"),
+  btnOpenLangs: $("btnOpenLangs"),
+  btnFontDec: $("btnFontDec"),
+  btnFontInc: $("btnFontInc"),
+  btnOpenAppearance: $("btnOpenAppearance"),
+  btnOpenSearch: $("btnOpenSearch"),
+  btnOpenBookmarks: $("btnOpenBookmarks"),
+  btnToggleFullscreen: $("btnToggleFullscreen"),
+  bookmarksCountBadge: $("bookmarksCountBadge"),
+  sidebar: $("sidebar"),
+  sidebarBackdrop: $("sidebarBackdrop"),
+  bookFilterInput: $("bookFilterInput"),
+  testamentTabs: $("testamentTabs"),
+  booksList: $("booksList"),
+  readerStage: $("readerStage"),
+  readerContainer: $("readerContainer"),
+  translationBadge: $("translationBadge"),
+  chapterTitle: $("chapterTitle"),
+  chapterSubtitle: $("chapterSubtitle"),
+  versesContainer: $("versesContainer"),
+  btnPrevChapter: $("btnPrevChapter"),
+  btnNextChapter: $("btnNextChapter"),
+  prevChapterLabel: $("prevChapterLabel"),
+  nextChapterLabel: $("nextChapterLabel"),
+  appearancePopover: $("appearancePopover"),
+  btnResetAppearance: $("btnResetAppearance"),
+  fontSizeValue: $("fontSizeValue"),
+  fontSizeSlider: $("fontSizeSlider"),
+  popFontDec: $("popFontDec"),
+  popFontInc: $("popFontInc"),
+  fontFamilyGroup: $("fontFamilyGroup"),
+  lineHeightGroup: $("lineHeightGroup"),
+  widthGroup: $("widthGroup"),
+  verseLayoutGroup: $("verseLayoutGroup"),
+  themeGroup: $("themeGroup"),
+  fsHud: $("fsHud"),
+  fsPrevChapter: $("fsPrevChapter"),
+  fsNextChapter: $("fsNextChapter"),
+  fsRefLabel: $("fsRefLabel"),
+  fsFontDec: $("fsFontDec"),
+  fsFontInc: $("fsFontInc"),
+  fsFontVal: $("fsFontVal"),
+  fsWidthCycle: $("fsWidthCycle"),
+  fsThemeCycle: $("fsThemeCycle"),
+  fsExitBtn: $("fsExitBtn"),
+  verseToolbar: $("verseToolbar"),
+  verseToolbarRef: $("verseToolbarRef"),
+  vtCopy: $("vtCopy"),
+  vtShare: $("vtShare"),
+  vtBookmark: $("vtBookmark"),
+  vtClose: $("vtClose"),
+  langsModal: $("langsModal"),
+  langsCountSub: $("langsCountSub"),
+  langSearchInput: $("langSearchInput"),
+  langsList: $("langsList"),
+  searchModal: $("searchModal"),
+  scriptureSearchInput: $("scriptureSearchInput"),
+  searchScopes: $("searchScopes"),
+  searchStatus: $("searchStatus"),
+  searchResults: $("searchResults"),
+  bookmarksModal: $("bookmarksModal"),
+  bookmarksList: $("bookmarksList"),
+  toast: $("toast"),
+  metaThemeColor: $("metaThemeColor"),
+};
+
+// ==================== Persistence ====================
+function loadPrefs() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.prefs);
+    if (!raw) return { ...DEFAULT_PREFS };
+    return { ...DEFAULT_PREFS, ...JSON.parse(raw) };
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+}
+
+function savePrefs() {
+  try {
+    localStorage.setItem(STORAGE_KEYS.prefs, JSON.stringify(state.prefs));
+  } catch {}
+}
+
+function loadBookmarks() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.bookmarks);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveBookmarks() {
+  try {
+    localStorage.setItem(STORAGE_KEYS.bookmarks, JSON.stringify(state.bookmarks));
+  } catch {}
+  updateBookmarkBadge();
+}
+
+function saveLastPosition() {
+  try {
+    localStorage.setItem(
+      STORAGE_KEYS.lastPos,
+      JSON.stringify({ lang: state.langCode, book: state.bookId, chapter: state.chapter })
+    );
+  } catch {}
+}
+
+function loadLastPosition() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.lastPos);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+// ==================== Helpers ====================
+function isDesktop() {
+  return window.innerWidth >= 1024;
+}
+
+function showToast(msg) {
+  els.toast.textContent = msg;
+  els.toast.classList.remove("hidden");
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => els.toast.classList.add("hidden"), 2200);
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function normalizeForSearch(text, useYoNorm, isRtl) {
+  let s = text.normalize("NFKC").toLowerCase();
+  if (useYoNorm) {
+    s = s.replaceAll("ё", "е");
+  }
+  if (isRtl) {
+    s = s
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f\u0591-\u05c7\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed]/g, "")
+      .replace(/[أإآ]/g, "ا")
+      .replace(/ى/g, "ي")
+      .normalize("NFC");
+  }
+  return s;
+}
+
+function detectBrowserLang() {
+  const navLangs = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || "en"];
+  for (const raw of navLangs) {
+    const primary = String(raw).toLowerCase().split("-")[0];
+    if (state.langsByCode.has(primary)) return primary;
+    const mapped = BROWSER_LOCALE_MAP[primary];
+    if (mapped && state.langsByCode.has(mapped)) return mapped;
+  }
+  return "en";
+}
+
+function parseRoute() {
+  const path = window.location.pathname.replace(/^\/+|\/+$/g, "");
+  const hash = window.location.hash || "";
+  const vMatch = hash.match(/^#v(\d+)$/);
+  const verse = vMatch ? parseInt(vMatch[1], 10) : null;
+
+  if (!path) return { lang: null, book: null, chapter: null, verse };
+  const parts = path.split("/");
+  const lang = parts[0] && state.langsByCode.has(parts[0]) ? parts[0] : null;
+  if (!lang) return { lang: null, book: null, chapter: null, verse };
+  const book = parts[1] ? parseInt(parts[1], 10) : 1;
+  const chapter = parts[2] ? parseInt(parts[2], 10) : 1;
+  return {
+    lang,
+    book: Number.isFinite(book) && book >= 1 && book <= 66 ? book : 1,
+    chapter: Number.isFinite(chapter) && chapter >= 1 ? chapter : 1,
+    verse,
+  };
+}
+
+function updateUrl(replace = false) {
+  const hash = state.targetVerse ? `#v${state.targetVerse}` : "";
+  const target = `/${state.langCode}/${state.bookId}/${state.chapter}${hash}`;
+  if (window.location.pathname + window.location.hash !== target) {
+    if (replace) {
+      history.replaceState({ lang: state.langCode, book: state.bookId, chapter: state.chapter }, "", target);
+    } else {
+      history.pushState({ lang: state.langCode, book: state.bookId, chapter: state.chapter }, "", target);
+    }
+  }
+}
+
+// ==================== Preferences & Theme ====================
+function resolveEffectiveTheme(mode) {
+  if (mode === "system") {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "paper";
+  }
+  return mode;
+}
+
+function applyPrefs() {
+  const p = state.prefs;
+  const effectiveTheme = resolveEffectiveTheme(p.theme);
+  document.documentElement.dataset.theme = effectiveTheme;
+  document.body.dataset.width = p.width;
+  document.body.dataset.vlayout = p.verseLayout;
+
+  const rootStyle = document.documentElement.style;
+  rootStyle.setProperty("--reader-font-size", `${p.fontSize}px`);
+  rootStyle.setProperty("--reader-line-height", String(p.lineHeight));
+  rootStyle.setProperty("--reader-font", p.fontFamily === "sans" ? "var(--font-sans)" : "var(--font-serif)");
+
+  const themeBgColors = { paper: "#FAF8F4", light: "#FFFFFF", dark: "#141414" };
+  if (els.metaThemeColor) {
+    els.metaThemeColor.setAttribute("content", themeBgColors[effectiveTheme] || "#FAF8F4");
+  }
+
+  // Sync controls
+  els.fontSizeValue.textContent = `${p.fontSize}px`;
+  els.fontSizeSlider.value = String(p.fontSize);
+  els.fsFontVal.textContent = `${p.fontSize}px`;
+
+  els.fontFamilyGroup.querySelectorAll(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.font === p.fontFamily);
+  });
+  els.lineHeightGroup.querySelectorAll(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.lh) === Number(p.lineHeight));
+  });
+  els.widthGroup.querySelectorAll(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.width === p.width);
+  });
+  els.verseLayoutGroup.querySelectorAll(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.vlayout === p.verseLayout);
+  });
+  els.themeGroup.querySelectorAll(".theme-chip").forEach((b) => {
+    b.classList.toggle("active", b.dataset.themeVal === p.theme);
+  });
+}
+
+function changeFontSize(delta) {
+  const next = Math.max(12, Math.min(42, state.prefs.fontSize + delta));
+  if (next === state.prefs.fontSize) return;
+  state.prefs.fontSize = next;
+  applyPrefs();
+  savePrefs();
+}
+
+// ==================== Localization ====================
+function applyUiTranslations() {
+  state.ui = getUiStrings(state.langCode);
+  document.querySelectorAll("[data-i18n]").forEach((node) => {
+    const key = node.dataset.i18n;
+    if (state.ui[key]) node.textContent = state.ui[key];
+  });
+  els.bookFilterInput.placeholder = state.ui.filterBooksHint;
+  els.langSearchInput.placeholder = state.ui.searchLangsHint;
+  els.scriptureSearchInput.placeholder = state.ui.searchHint;
+  els.langsCountSub.textContent = state.ui.languagesSubtitle.replace("{count}", String(state.languages.length));
+  els.btnToggleFullscreen.title = state.ui.fullscreenEnter;
+  els.fsExitBtn.title = state.ui.fullscreenExit;
+}
+
+// ==================== Data Fetching ====================
+async function fetchJson(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+  return res.json();
+}
+
+async function loadMeta(langCode) {
+  if (state.metaCache.has(langCode)) return state.metaCache.get(langCode);
+  const meta = await fetchJson(`/data/${langCode}/meta.json`);
+  state.metaCache.set(langCode, meta);
+  return meta;
+}
+
+async function loadBook(langCode, bookId) {
+  const key = `${langCode}:${bookId}`;
+  if (state.bookCache.has(key)) return state.bookCache.get(key);
+  const data = await fetchJson(`/data/${langCode}/books/${bookId}.json`);
+  state.bookCache.set(key, data);
+  return data;
+}
+
+async function loadSearchIndex(langCode) {
+  if (state.searchCache.has(langCode)) return state.searchCache.get(langCode);
+  const raw = await fetchJson(`/data/${langCode}/search.json`);
+  const meta = await loadMeta(langCode);
+  const bookNames = new Map(meta.books.map((b) => [b.id, b.name]));
+  const flat = [];
+  for (const [bookId, chapters] of raw.b) {
+    const bookName = bookNames.get(bookId) || `Book ${bookId}`;
+    for (const [chNum, verses] of chapters) {
+      for (const [vNum, text] of verses) {
+        flat.push({
+          bookId,
+          bookName,
+          chapter: chNum,
+          verse: vNum,
+          text,
+          norm: normalizeForSearch(text, meta.useYoNorm, meta.isRtl),
+        });
+      }
+    }
+  }
+  state.searchCache.set(langCode, flat);
+  return flat;
+}
+
+// ==================== Navigation & Rendering ====================
+function getBookMeta(bookId) {
+  return state.meta?.books.find((b) => b.id === bookId) || null;
+}
+
+function getAdjacentChapter(dir) {
+  if (!state.meta) return null;
+  const books = state.meta.books;
+  const idx = books.findIndex((b) => b.id === state.bookId);
+  if (idx === -1) return null;
+  const curBook = books[idx];
+
+  if (dir < 0) {
+    if (state.chapter > 1) return { bookId: curBook.id, bookName: curBook.name, chapter: state.chapter - 1 };
+    if (idx > 0) {
+      const prevBook = books[idx - 1];
+      return { bookId: prevBook.id, bookName: prevBook.name, chapter: prevBook.chapters };
+    }
+    return null;
+  } else {
+    if (state.chapter < curBook.chapters) return { bookId: curBook.id, bookName: curBook.name, chapter: state.chapter + 1 };
+    if (idx < books.length - 1) {
+      const nextBook = books[idx + 1];
+      return { bookId: nextBook.id, bookName: nextBook.name, chapter: 1 };
+    }
+    return null;
+  }
+}
+
+async function navigateTo(langCode, bookId, chapter, { verse = null, replaceUrl = false, scrollTop = true } = {}) {
+  clearVerseSelection();
+
+  const langChanged = !state.meta || state.langCode !== langCode;
+  state.langCode = langCode;
+
+  if (langChanged) {
+    els.versesContainer.innerHTML = `
+      <div class="skeleton-loader">
+        <div class="sk-line w90"></div><div class="sk-line w100"></div>
+        <div class="sk-line w85"></div><div class="sk-line w95"></div><div class="sk-line w75"></div>
+      </div>`;
+    try {
+      state.meta = await loadMeta(langCode);
+    } catch (err) {
+      els.versesContainer.innerHTML = `<div class="empty-state">${escapeHtml(state.ui.loadError)}</div>`;
+      return;
+    }
+
+    document.documentElement.lang = langCode;
+    document.documentElement.dir = state.meta.isRtl ? "rtl" : "ltr";
+    applyUiTranslations();
+    els.brandTitle.textContent = state.meta.iconLabel || "The Holy Bible";
+    els.currentLangLabel.innerHTML = `<span class="lang-full-text">${escapeHtml(state.meta.nativeName)}</span><span class="lang-short-code">${escapeHtml(state.langCode.toUpperCase())}</span>`;
+  }
+
+  const bookMeta = getBookMeta(bookId) || state.meta.books[0];
+  state.bookId = bookMeta.id;
+  state.chapter = Math.max(1, Math.min(bookMeta.chapters, chapter || 1));
+  state.expandedBookId = state.bookId;
+  state.targetVerse = verse;
+
+  updateUrl(replaceUrl);
+  saveLastPosition();
+  renderBooksList();
+  const activeBookRow = els.booksList.querySelector(".book-row.active");
+  if (activeBookRow) activeBookRow.scrollIntoView({ block: "nearest" });
+
+  try {
+    const bookData = await loadBook(state.langCode, state.bookId);
+    renderChapter(bookMeta, bookData);
+    if (scrollTop && !verse) {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+    // Тихо предзагружаем следующую книгу на границе глав для мгновенного перелистывания
+    const nextAdj = getAdjacentChapter(1);
+    if (nextAdj && nextAdj.bookId !== state.bookId) {
+      loadBook(state.langCode, nextAdj.bookId).catch(() => {});
+    }
+  } catch (err) {
+    els.versesContainer.innerHTML = `<div class="empty-state">${escapeHtml(state.ui.loadError)}</div>`;
+  }
+}
+
+function renderChapter(bookMeta, bookData) {
+  const verses = bookData.chapters[String(state.chapter)] || [];
+  const isPsalm = bookMeta.id === 19;
+  const chWord = isPsalm ? state.meta.psalmLabel : state.meta.chapterLabel;
+  const shortRef = `${bookMeta.name} ${state.chapter}`;
+
+  els.currentRefLabel.textContent = shortRef;
+  els.fsRefLabel.textContent = shortRef;
+  els.translationBadge.textContent = state.meta.translationName;
+  els.chapterTitle.textContent = bookMeta.name;
+  els.chapterSubtitle.textContent = `${chWord} ${state.chapter} / ${bookMeta.chapters}`;
+  document.title = `${shortRef} — ${state.meta.nativeName} | theholybible.site`;
+
+  const bookmarkedSet = new Set(
+    state.bookmarks
+      .filter((b) => b.lang === state.langCode && b.book === state.bookId && b.chapter === state.chapter)
+      .map((b) => b.verse)
+  );
+
+  const frag = document.createDocumentFragment();
+  for (const [vNum, text] of verses) {
+    const div = document.createElement("div");
+    div.className = "verse" + (bookmarkedSet.has(vNum) ? " bookmarked" : "");
+    div.id = `v${vNum}`;
+    div.dataset.verse = String(vNum);
+    div.dataset.text = text;
+
+    const numSpan = document.createElement("span");
+    numSpan.className = "verse-num";
+    numSpan.textContent = String(vNum);
+
+    const textSpan = document.createElement("span");
+    textSpan.className = "verse-text";
+    textSpan.textContent = text;
+
+    div.append(numSpan, textSpan);
+    frag.appendChild(div);
+  }
+  els.versesContainer.innerHTML = "";
+  els.versesContainer.appendChild(frag);
+
+  // Prev/Next buttons
+  const prev = getAdjacentChapter(-1);
+  const next = getAdjacentChapter(1);
+  els.btnPrevChapter.disabled = !prev;
+  els.fsPrevChapter.disabled = !prev;
+  els.prevChapterLabel.textContent = prev ? `${prev.bookName} ${prev.chapter}` : "—";
+
+  els.btnNextChapter.disabled = !next;
+  els.fsNextChapter.disabled = !next;
+  els.nextChapterLabel.textContent = next ? `${next.bookName} ${next.chapter}` : "—";
+
+  // Target verse highlight & scroll
+  if (state.targetVerse) {
+    const targetEl = document.getElementById(`v${state.targetVerse}`);
+    if (targetEl) {
+      targetEl.classList.add("highlighted");
+      requestAnimationFrame(() => {
+        targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+    }
+  }
+}
+
+function renderBooksList() {
+  if (!state.meta) return;
+  const q = state.bookFilterQuery.trim().toLowerCase();
+  const books = state.meta.books.filter((b) => {
+    if (state.testamentFilter === "ot" && b.id > 39) return false;
+    if (state.testamentFilter === "nt" && b.id <= 39) return false;
+    if (q && !b.name.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  const frag = document.createDocumentFragment();
+  for (const b of books) {
+    const group = document.createElement("div");
+    group.className = "book-group";
+
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "book-row" + (b.id === state.bookId ? " active" : "");
+    row.innerHTML = `<span>${escapeHtml(b.name)}</span><span class="book-ch-count">${b.chapters}</span>`;
+    row.addEventListener("click", () => {
+      state.expandedBookId = state.expandedBookId === b.id ? null : b.id;
+      renderBooksList();
+    });
+    group.appendChild(row);
+
+    if (state.expandedBookId === b.id) {
+      const grid = document.createElement("div");
+      grid.className = "chapters-grid";
+      for (let c = 1; c <= b.chapters; c++) {
+        const cell = document.createElement("button");
+        cell.type = "button";
+        cell.className = "ch-cell" + (b.id === state.bookId && c === state.chapter ? " active" : "");
+        cell.textContent = String(c);
+        cell.addEventListener("click", () => {
+          closeMobileSidebar();
+          navigateTo(state.langCode, b.id, c);
+        });
+        grid.appendChild(cell);
+      }
+      group.appendChild(grid);
+    }
+
+    frag.appendChild(group);
+  }
+  els.booksList.innerHTML = "";
+  els.booksList.appendChild(frag);
+}
+
+// ==================== Sidebar Controls ====================
+function toggleSidebar() {
+  if (isDesktop()) {
+    document.body.classList.toggle("sidebar-collapsed");
+  } else {
+    const open = document.body.classList.toggle("sidebar-open");
+    els.sidebarBackdrop.classList.toggle("hidden", !open);
+  }
+}
+
+function openSidebar() {
+  if (isDesktop()) {
+    document.body.classList.remove("sidebar-collapsed");
+  } else {
+    document.body.classList.add("sidebar-open");
+    els.sidebarBackdrop.classList.remove("hidden");
+  }
+  const activeBook = els.booksList.querySelector(".book-row.active");
+  if (activeBook) activeBook.scrollIntoView({ block: "center" });
+}
+
+function closeMobileSidebar() {
+  document.body.classList.remove("sidebar-open");
+  els.sidebarBackdrop.classList.add("hidden");
+}
+
+// ==================== Fullscreen Mode ====================
+function bumpFsHud() {
+  if (!state.isFullscreen) return;
+  document.body.classList.add("fs-hud-visible");
+  clearTimeout(state.hudTimer);
+  state.hudTimer = setTimeout(() => {
+    if (!els.fsHud.matches(":hover")) {
+      document.body.classList.remove("fs-hud-visible");
+    }
+  }, 3200);
+}
+
+async function enterFullscreen() {
+  closeAllModals();
+  closeAppearancePopover();
+  closeMobileSidebar();
+
+  state.isFullscreen = true;
+  document.body.classList.add("is-fullscreen");
+  bumpFsHud();
+
+  // Нативный Fullscreen API с мягким fallback (например, для iOS Safari)
+  try {
+    const el = document.documentElement;
+    if (!document.fullscreenElement && el.requestFullscreen) {
+      await el.requestFullscreen();
+    } else if (!document.webkitFullscreenElement && el.webkitRequestFullscreen) {
+      el.webkitRequestFullscreen();
+    }
+  } catch {
+    // Fallback CSS-fullscreen уже активен
+  }
+}
+
+async function exitFullscreen() {
+  state.isFullscreen = false;
+  document.body.classList.remove("is-fullscreen", "fs-hud-visible");
+  clearTimeout(state.hudTimer);
+
+  try {
+    if (document.fullscreenElement && document.exitFullscreen) {
+      await document.exitFullscreen();
+    } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
+      document.webkitExitFullscreen();
+    }
+  } catch {}
+}
+
+function toggleFullscreen() {
+  if (state.isFullscreen) {
+    exitFullscreen();
+  } else {
+    enterFullscreen();
+  }
+}
+
+// ==================== Verse Actions & Bookmarks ====================
+function selectVerseEl(verseEl) {
+  const vNum = parseInt(verseEl.dataset.verse, 10);
+  const text = verseEl.dataset.text || "";
+
+  if (state.selectedVerse && state.selectedVerse.verse === vNum) {
+    clearVerseSelection();
+    return;
+  }
+
+  clearVerseSelection();
+  verseEl.classList.add("selected");
+  const bookMeta = getBookMeta(state.bookId);
+  state.selectedVerse = {
+    lang: state.langCode,
+    book: state.bookId,
+    bookName: bookMeta ? bookMeta.name : "",
+    chapter: state.chapter,
+    verse: vNum,
+    text,
+  };
+
+  els.verseToolbarRef.textContent = `${state.selectedVerse.bookName} ${state.chapter}:${vNum}`;
+  const exists = isBookmarked(state.selectedVerse);
+  els.vtBookmark.textContent = exists ? state.ui.bookmarked : state.ui.bookmark;
+  els.verseToolbar.classList.remove("hidden");
+}
+
+function clearVerseSelection() {
+  state.selectedVerse = null;
+  els.versesContainer.querySelectorAll(".verse.selected").forEach((v) => v.classList.remove("selected"));
+  els.verseToolbar.classList.add("hidden");
+}
+
+function isBookmarked(item) {
+  return state.bookmarks.some(
+    (b) => b.lang === item.lang && b.book === item.book && b.chapter === item.chapter && b.verse === item.verse
+  );
+}
+
+function updateBookmarkBadge() {
+  const count = state.bookmarks.length;
+  els.bookmarksCountBadge.textContent = String(count);
+  els.bookmarksCountBadge.classList.toggle("hidden", count === 0);
+}
+
+function renderBookmarksModal() {
+  if (!state.bookmarks.length) {
+    els.bookmarksList.innerHTML = `<div class="empty-state">${escapeHtml(state.ui.bookmarksEmpty)}</div>`;
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  for (const bm of state.bookmarks) {
+    const langInfo = state.langsByCode.get(bm.lang);
+    const row = document.createElement("div");
+    row.className = "bookmark-item";
+
+    const mainBtn = document.createElement("button");
+    mainBtn.type = "button";
+    mainBtn.className = "bookmark-main";
+    mainBtn.innerHTML = `
+      <div class="bookmark-ref">${escapeHtml(bm.bookName)} ${bm.chapter}:${bm.verse} · ${escapeHtml(langInfo?.nativeName || bm.lang)}</div>
+      <div class="bookmark-text">${escapeHtml(bm.text)}</div>`;
+    mainBtn.addEventListener("click", () => {
+      closeModal("bookmarksModal");
+      navigateTo(bm.lang, bm.book, bm.chapter, { verse: bm.verse });
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "icon-btn";
+    delBtn.title = state.ui.remove;
+    delBtn.innerHTML = "&times;";
+    delBtn.addEventListener("click", () => {
+      state.bookmarks = state.bookmarks.filter(
+        (x) => !(x.lang === bm.lang && x.book === bm.book && x.chapter === bm.chapter && x.verse === bm.verse)
+      );
+      saveBookmarks();
+      renderBookmarksModal();
+      const vEl = document.getElementById(`v${bm.verse}`);
+      if (vEl && bm.lang === state.langCode && bm.book === state.bookId && bm.chapter === state.chapter) {
+        vEl.classList.remove("bookmarked");
+      }
+    });
+
+    row.append(mainBtn, delBtn);
+    frag.appendChild(row);
+  }
+  els.bookmarksList.innerHTML = "";
+  els.bookmarksList.appendChild(frag);
+}
+
+// ==================== Languages Modal (110 Languages) ====================
+function renderLanguagesModal(query = "") {
+  const q = query.trim().toLowerCase();
+  const filtered = state.languages.filter((l) => {
+    if (!q) return true;
+    return (
+      l.code.toLowerCase().includes(q) ||
+      l.nativeName.toLowerCase().includes(q) ||
+      (l.englishName || "").toLowerCase().includes(q) ||
+      (l.russianName || "").toLowerCase().includes(q) ||
+      (l.translationName || "").toLowerCase().includes(q) ||
+      (l.countryRu || "").toLowerCase().includes(q)
+    );
+  });
+
+  if (!filtered.length) {
+    els.langsList.innerHTML = `<div class="empty-state">${escapeHtml(state.ui.noResults)}</div>`;
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  const appendCard = (lang) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "lang-card" + (lang.code === state.langCode ? " active" : "");
+    btn.innerHTML = `
+      <div class="lang-card-top">
+        <span class="lang-native">${escapeHtml(lang.nativeName)}</span>
+        <span class="lang-code">${escapeHtml(lang.code)}</span>
+      </div>
+      <div class="lang-en">${escapeHtml(lang.englishName || lang.russianName || "")}</div>
+      <div class="lang-tr">${escapeHtml(lang.translationName || "")}</div>`;
+    btn.addEventListener("click", () => {
+      closeModal("langsModal");
+      navigateTo(lang.code, state.bookId, state.chapter);
+    });
+    frag.appendChild(btn);
+  };
+
+  if (!q && filtered.length > 20) {
+    const h1 = document.createElement("div");
+    h1.className = "langs-section-title";
+    h1.textContent = state.ui.popularLanguages;
+    frag.appendChild(h1);
+    filtered.slice(0, 12).forEach(appendCard);
+
+    const h2 = document.createElement("div");
+    h2.className = "langs-section-title";
+    h2.textContent = state.ui.allLanguages;
+    frag.appendChild(h2);
+    filtered.slice(12).forEach(appendCard);
+  } else {
+    filtered.forEach(appendCard);
+  }
+
+  els.langsList.innerHTML = "";
+  els.langsList.appendChild(frag);
+}
+
+// ==================== Full-Text Search ====================
+function parseSearchTerms(query, useYoNorm, isRtl) {
+  const normQ = normalizeForSearch(query.trim(), useYoNorm, isRtl);
+  const terms = [];
+  const regex = /"([^"]+)"|(\S+)/g;
+  let m;
+  while ((m = regex.exec(normQ)) !== null) {
+    const term = (m[1] || m[2] || "").trim();
+    if (term) terms.push(term);
+  }
+  return terms;
+}
+
+function highlightMatch(text, rawQuery) {
+  const escaped = escapeHtml(text);
+  const tokens = rawQuery
+    .trim()
+    .replace(/"/g, "")
+    .split(/\s+/)
+    .filter((t) => t.length >= 2)
+    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!tokens.length) return escaped;
+  try {
+    const re = new RegExp(`(${tokens.join("|")})`, "giu");
+    return escaped.replace(re, "<mark>$1</mark>");
+  } catch {
+    return escaped;
+  }
+}
+
+async function runScriptureSearch() {
+  const rawQuery = els.scriptureSearchInput.value.trim();
+  if (!rawQuery) {
+    els.searchStatus.textContent = state.ui.searchTip;
+    els.searchResults.innerHTML = "";
+    return;
+  }
+
+  const lang = state.langCode;
+  if (!state.searchCache.has(lang)) {
+    els.searchStatus.textContent = state.ui.searchLoading;
+  }
+
+  let index;
+  try {
+    index = await loadSearchIndex(lang);
+  } catch {
+    els.searchStatus.textContent = state.ui.loadError;
+    return;
+  }
+
+  // Защита от устаревшего ввода во время загрузки
+  if (els.scriptureSearchInput.value.trim() !== rawQuery || state.langCode !== lang) return;
+
+  const terms = parseSearchTerms(rawQuery, state.meta.useYoNorm, state.meta.isRtl);
+  if (!terms.length) return;
+
+  const hits = [];
+  for (let i = 0; i < index.length; i++) {
+    const row = index[i];
+    if (state.searchScope === "book" && row.bookId !== state.bookId) continue;
+    if (state.searchScope === "ot" && row.bookId > 39) continue;
+    if (state.searchScope === "nt" && row.bookId <= 39) continue;
+
+    let ok = true;
+    for (let t = 0; t < terms.length; t++) {
+      if (!row.norm.includes(terms[t])) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) hits.push(row);
+  }
+
+  state.searchResults = hits;
+  state.searchRenderedCount = 0;
+  els.searchResults.innerHTML = "";
+
+  if (!hits.length) {
+    els.searchStatus.textContent = state.ui.noResults;
+    els.searchResults.innerHTML = `<div class="empty-state">${escapeHtml(state.ui.noResults)}</div>`;
+    return;
+  }
+
+  els.searchStatus.textContent = state.ui.resultsCount.replace("{count}", String(hits.length));
+  renderMoreSearchHits(rawQuery);
+}
+
+function renderMoreSearchHits(rawQuery) {
+  const BATCH = 50;
+  const start = state.searchRenderedCount;
+  const end = Math.min(state.searchResults.length, start + BATCH);
+
+  const oldMore = els.searchResults.querySelector(".load-more-btn");
+  if (oldMore) oldMore.remove();
+
+  const frag = document.createDocumentFragment();
+  for (let i = start; i < end; i++) {
+    const hit = state.searchResults[i];
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "search-hit";
+    btn.innerHTML = `
+      <div class="search-hit-ref">${escapeHtml(hit.bookName)} ${hit.chapter}:${hit.verse}</div>
+      <div class="search-hit-text">${highlightMatch(hit.text, rawQuery)}</div>`;
+    btn.addEventListener("click", () => {
+      closeModal("searchModal");
+      navigateTo(state.langCode, hit.bookId, hit.chapter, { verse: hit.verse });
+    });
+    frag.appendChild(btn);
+  }
+  state.searchRenderedCount = end;
+
+  if (end < state.searchResults.length) {
+    const moreBtn = document.createElement("button");
+    moreBtn.type = "button";
+    moreBtn.className = "load-more-btn";
+    moreBtn.textContent = `${state.ui.loadMore} (${state.searchResults.length - end})`;
+    moreBtn.addEventListener("click", () => renderMoreSearchHits(rawQuery));
+    frag.appendChild(moreBtn);
+  }
+
+  els.searchResults.appendChild(frag);
+}
+
+// ==================== Modals & Popovers ====================
+function openModal(id) {
+  closeAppearancePopover();
+  const el = $(id);
+  if (!el) return;
+  el.classList.remove("hidden");
+  document.body.style.overflow = "hidden";
+}
+
+function closeModal(id) {
+  const el = $(id);
+  if (!el) return;
+  el.classList.add("hidden");
+  if (!document.querySelector(".modal-overlay:not(.hidden)")) {
+    document.body.style.overflow = "";
+  }
+}
+
+function closeAllModals() {
+  document.querySelectorAll(".modal-overlay").forEach((m) => m.classList.add("hidden"));
+  document.body.style.overflow = "";
+}
+
+function closeAppearancePopover() {
+  els.appearancePopover.classList.add("hidden");
+  els.btnOpenAppearance.classList.remove("active");
+}
+
+// ==================== Event Bindings ====================
+function bindEvents() {
+  // Sidebar
+  els.btnToggleSidebar.addEventListener("click", toggleSidebar);
+  els.btnCloseSidebar.addEventListener("click", closeMobileSidebar);
+  els.sidebarBackdrop.addEventListener("click", closeMobileSidebar);
+  els.btnOpenPicker.addEventListener("click", openSidebar);
+  els.fsRefLabel.addEventListener("click", async () => {
+    await exitFullscreen();
+    openSidebar();
+  });
+
+  els.bookFilterInput.addEventListener("input", () => {
+    state.bookFilterQuery = els.bookFilterInput.value;
+    renderBooksList();
+  });
+
+  els.testamentTabs.addEventListener("click", (e) => {
+    const btn = e.target.closest(".tab-btn");
+    if (!btn) return;
+    state.testamentFilter = btn.dataset.testament;
+    els.testamentTabs.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    renderBooksList();
+  });
+
+  // Chapter navigation
+  const goPrev = () => {
+    const prev = getAdjacentChapter(-1);
+    if (prev) navigateTo(state.langCode, prev.bookId, prev.chapter);
+  };
+  const goNext = () => {
+    const next = getAdjacentChapter(1);
+    if (next) navigateTo(state.langCode, next.bookId, next.chapter);
+  };
+  els.btnPrevChapter.addEventListener("click", goPrev);
+  els.btnNextChapter.addEventListener("click", goNext);
+  els.fsPrevChapter.addEventListener("click", goPrev);
+  els.fsNextChapter.addEventListener("click", goNext);
+
+  // Font size quick buttons
+  els.btnFontDec.addEventListener("click", () => changeFontSize(-2));
+  els.btnFontInc.addEventListener("click", () => changeFontSize(2));
+  els.popFontDec.addEventListener("click", () => changeFontSize(-1));
+  els.popFontInc.addEventListener("click", () => changeFontSize(1));
+  els.fsFontDec.addEventListener("click", () => changeFontSize(-2));
+  els.fsFontInc.addEventListener("click", () => changeFontSize(2));
+
+  els.fontSizeSlider.addEventListener("input", () => {
+    state.prefs.fontSize = parseInt(els.fontSizeSlider.value, 10);
+    applyPrefs();
+    savePrefs();
+  });
+
+  // Appearance popover
+  els.btnOpenAppearance.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const isHidden = els.appearancePopover.classList.toggle("hidden");
+    els.btnOpenAppearance.classList.toggle("active", !isHidden);
+  });
+
+  document.addEventListener("click", (e) => {
+    if (
+      !els.appearancePopover.classList.contains("hidden") &&
+      !els.appearancePopover.contains(e.target) &&
+      !els.btnOpenAppearance.contains(e.target)
+    ) {
+      closeAppearancePopover();
+    }
+  });
+
+  els.btnResetAppearance.addEventListener("click", () => {
+    state.prefs = { ...DEFAULT_PREFS };
+    applyPrefs();
+    savePrefs();
+  });
+
+  els.fontFamilyGroup.addEventListener("click", (e) => {
+    const b = e.target.closest(".seg-btn");
+    if (!b) return;
+    state.prefs.fontFamily = b.dataset.font;
+    applyPrefs();
+    savePrefs();
+  });
+
+  els.lineHeightGroup.addEventListener("click", (e) => {
+    const b = e.target.closest(".seg-btn");
+    if (!b) return;
+    state.prefs.lineHeight = parseFloat(b.dataset.lh);
+    applyPrefs();
+    savePrefs();
+  });
+
+  els.widthGroup.addEventListener("click", (e) => {
+    const b = e.target.closest(".seg-btn");
+    if (!b) return;
+    state.prefs.width = b.dataset.width;
+    applyPrefs();
+    savePrefs();
+  });
+
+  els.verseLayoutGroup.addEventListener("click", (e) => {
+    const b = e.target.closest(".seg-btn");
+    if (!b) return;
+    state.prefs.verseLayout = b.dataset.vlayout;
+    applyPrefs();
+    savePrefs();
+  });
+
+  els.themeGroup.addEventListener("click", (e) => {
+    const b = e.target.closest(".theme-chip");
+    if (!b) return;
+    state.prefs.theme = b.dataset.themeVal;
+    applyPrefs();
+    savePrefs();
+  });
+
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (state.prefs.theme === "system") applyPrefs();
+  });
+
+  // Fullscreen controls
+  els.btnToggleFullscreen.addEventListener("click", toggleFullscreen);
+  els.fsExitBtn.addEventListener("click", exitFullscreen);
+  els.fsWidthCycle.addEventListener("click", () => {
+    const idx = WIDTH_CYCLE.indexOf(state.prefs.width);
+    state.prefs.width = WIDTH_CYCLE[(idx + 1) % WIDTH_CYCLE.length];
+    applyPrefs();
+    savePrefs();
+    bumpFsHud();
+  });
+  els.fsThemeCycle.addEventListener("click", () => {
+    const cur = resolveEffectiveTheme(state.prefs.theme);
+    const idx = THEME_CYCLE.indexOf(cur);
+    state.prefs.theme = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
+    applyPrefs();
+    savePrefs();
+    bumpFsHud();
+  });
+
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement && state.isFullscreen) {
+      state.isFullscreen = false;
+      document.body.classList.remove("is-fullscreen", "fs-hud-visible");
+    }
+  });
+
+  document.addEventListener("mousemove", () => {
+    if (state.isFullscreen) bumpFsHud();
+  }, { passive: true });
+
+  els.readerStage.addEventListener("click", (e) => {
+    if (state.isFullscreen && !e.target.closest(".verse") && !e.target.closest(".chapter-nav")) {
+      bumpFsHud();
+    }
+  });
+
+  // Verse click & toolbar
+  els.versesContainer.addEventListener("click", (e) => {
+    const selection = window.getSelection();
+    if (selection && selection.toString().trim().length > 0) return;
+    const verseEl = e.target.closest(".verse");
+    if (!verseEl) return;
+    selectVerseEl(verseEl);
+  });
+
+  els.vtClose.addEventListener("click", clearVerseSelection);
+
+  els.vtCopy.addEventListener("click", async () => {
+    if (!state.selectedVerse) return;
+    const v = state.selectedVerse;
+    const formatted = `${v.bookName} ${v.chapter}:${v.verse} — ${v.text}`;
+    try {
+      await navigator.clipboard.writeText(formatted);
+      showToast(state.ui.copied);
+    } catch {}
+  });
+
+  els.vtShare.addEventListener("click", async () => {
+    if (!state.selectedVerse) return;
+    const v = state.selectedVerse;
+    const url = `${window.location.origin}/${v.lang}/${v.book}/${v.chapter}#v${v.verse}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast(state.ui.linkCopied);
+    } catch {}
+  });
+
+  els.vtBookmark.addEventListener("click", () => {
+    if (!state.selectedVerse) return;
+    const v = state.selectedVerse;
+    const exists = isBookmarked(v);
+    if (exists) {
+      state.bookmarks = state.bookmarks.filter(
+        (b) => !(b.lang === v.lang && b.book === v.book && b.chapter === v.chapter && b.verse === v.verse)
+      );
+      showToast(state.ui.bookmarkRemoved);
+    } else {
+      state.bookmarks.unshift({ ...v, savedAt: Date.now() });
+      showToast(state.ui.bookmarkAdded);
+    }
+    saveBookmarks();
+    const el = document.getElementById(`v${v.verse}`);
+    if (el) el.classList.toggle("bookmarked", !exists);
+    els.vtBookmark.textContent = !exists ? state.ui.bookmarked : state.ui.bookmark;
+  });
+
+  // Languages Modal
+  els.btnOpenLangs.addEventListener("click", () => {
+    els.langSearchInput.value = "";
+    renderLanguagesModal("");
+    openModal("langsModal");
+    setTimeout(() => els.langSearchInput.focus(), 40);
+  });
+
+  els.langSearchInput.addEventListener("input", () => {
+    renderLanguagesModal(els.langSearchInput.value);
+  });
+
+  // Search Modal
+  els.btnOpenSearch.addEventListener("click", () => {
+    openModal("searchModal");
+    els.searchStatus.textContent = els.scriptureSearchInput.value.trim() ? els.searchStatus.textContent : state.ui.searchTip;
+    setTimeout(() => els.scriptureSearchInput.focus(), 40);
+    // Предзагрузка индекса поиска в фоне при открытии окна
+    loadSearchIndex(state.langCode).catch(() => {});
+  });
+
+  let searchDebounce;
+  els.scriptureSearchInput.addEventListener("input", () => {
+    clearTimeout(searchDebounce);
+    searchDebounce = setTimeout(runScriptureSearch, 180);
+  });
+
+  els.searchScopes.addEventListener("click", (e) => {
+    const chip = e.target.closest(".scope-chip");
+    if (!chip) return;
+    state.searchScope = chip.dataset.scope;
+    els.searchScopes.querySelectorAll(".scope-chip").forEach((c) => c.classList.toggle("active", c === chip));
+    if (els.scriptureSearchInput.value.trim()) runScriptureSearch();
+  });
+
+  // Bookmarks Modal
+  els.btnOpenBookmarks.addEventListener("click", () => {
+    renderBookmarksModal();
+    openModal("bookmarksModal");
+  });
+
+  // Close modals
+  document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+    btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+  });
+  document.querySelectorAll(".modal-overlay").forEach((overlay) => {
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay) closeModal(overlay.id);
+    });
+  });
+
+  // Brand link -> Genesis 1 of current language
+  els.brandLink.addEventListener("click", (e) => {
+    e.preventDefault();
+    navigateTo(state.langCode, 1, 1);
+  });
+
+  // Keyboard shortcuts
+  document.addEventListener("keydown", (e) => {
+    const inInput = e.target.matches("input, textarea, [contenteditable]");
+
+    if (e.key === "Escape") {
+      if (document.querySelector(".modal-overlay:not(.hidden)")) {
+        closeAllModals();
+        return;
+      }
+      if (!els.appearancePopover.classList.contains("hidden")) {
+        closeAppearancePopover();
+        return;
+      }
+      if (state.selectedVerse) {
+        clearVerseSelection();
+        return;
+      }
+      if (state.isFullscreen) {
+        exitFullscreen();
+        return;
+      }
+    }
+
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      els.btnOpenSearch.click();
+      return;
+    }
+
+    if (inInput || e.metaKey || e.ctrlKey || e.altKey) return;
+
+    if (e.key === "/") {
+      e.preventDefault();
+      els.btnOpenSearch.click();
+    } else if (e.key === "f" || e.key === "F" || e.key === "а" || e.key === "А") {
+      e.preventDefault();
+      toggleFullscreen();
+    } else if (e.key === "b" || e.key === "B") {
+      e.preventDefault();
+      if (!state.isFullscreen) toggleSidebar();
+    } else if (e.key === "+" || e.key === "=") {
+      e.preventDefault();
+      changeFontSize(2);
+    } else if (e.key === "-" || e.key === "_") {
+      e.preventDefault();
+      changeFontSize(-2);
+    } else if (e.key === "ArrowLeft") {
+      state.meta?.isRtl ? goNext() : goPrev();
+    } else if (e.key === "ArrowRight") {
+      state.meta?.isRtl ? goPrev() : goNext();
+    }
+  });
+
+  // Browser back/forward
+  window.addEventListener("popstate", () => {
+    const r = parseRoute();
+    if (r.lang) {
+      navigateTo(r.lang, r.book || 1, r.chapter || 1, { verse: r.verse, replaceUrl: true });
+    }
+  });
+}
+
+// ==================== Bootstrap ====================
+async function init() {
+  applyPrefs();
+  updateBookmarkBadge();
+  bindEvents();
+
+  try {
+    state.languages = await fetchJson("/data/languages.json");
+    state.langsByCode = new Map(state.languages.map((l) => [l.code, l]));
+  } catch (err) {
+    els.chapterTitle.textContent = "Error loading languages";
+    return;
+  }
+
+  const route = parseRoute();
+  const last = loadLastPosition();
+
+  let initLang = route.lang;
+  let initBook = route.book;
+  let initChapter = route.chapter;
+
+  if (!initLang) {
+    if (last && state.langsByCode.has(last.lang)) {
+      initLang = last.lang;
+      initBook = last.book || 1;
+      initChapter = last.chapter || 1;
+    } else {
+      initLang = detectBrowserLang();
+      initBook = 1;
+      initChapter = 1;
+    }
+  }
+
+  await navigateTo(initLang, initBook, initChapter, {
+    verse: route.verse,
+    replaceUrl: !route.lang,
+  });
+}
+
+init();

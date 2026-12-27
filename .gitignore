@@ -1,0 +1,9 @@
+.DS_Store
+__pycache__/
+*.pyc
+.cache/
+
+# Сгенерированные тексты 110 языков (собираются из mkoldaev/BibleXML скриптом scripts/build_data.py)
+public/data/*/
+public/data/*.gz
+!public/data/languages.json
