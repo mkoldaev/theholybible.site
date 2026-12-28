@@ -1404,8 +1404,9 @@ function bindEvents() {
 async function ensureJ2meCatalog() {
   if (state.j2meCatalogMap) return state.j2meCatalogMap;
   if (!state.j2meCatalogPromise) {
-    state.j2meCatalogPromise = fetchJson("/j2me/catalog.json")
+    state.j2meCatalogPromise = fetchJson("/j2me/catalog.json?v=1.1.0")
       .then((cat) => {
+        state.j2meVersion = cat.version || "1.1.0";
         const map = new Map();
         for (const item of cat.languages || []) {
           map.set(item.code, item);
@@ -1442,10 +1443,11 @@ function buildJ2meVolumesHtml(langCode, entry) {
   });
 
   const codeEnc = encodeURIComponent(langCode);
+  const vq = state.j2meVersion ? `?v=${encodeURIComponent(state.j2meVersion)}` : "";
   return ordered
     .map((vol) => {
-      const jarUrl = `/j2me/${codeEnc}/${encodeURIComponent(vol.jar)}`;
-      const jadUrl = `/j2me/${codeEnc}/${encodeURIComponent(vol.jad)}`;
+      const jarUrl = `/j2me/${codeEnc}/${encodeURIComponent(vol.jar)}${vq}`;
+      const jadUrl = `/j2me/${codeEnc}/${encodeURIComponent(vol.jad)}${vq}`;
       const badge = vol.nokia3110
         ? `<span class="j2me-nokia-badge">${escapeHtml(state.ui.j2meNokia)}</span>`
         : "";
@@ -1460,8 +1462,8 @@ function buildJ2meVolumesHtml(langCode, entry) {
             </span>
           </div>
           <div class="j2me-vol-actions">
-            <a class="j2me-dl-btn${primaryCls}" href="${jarUrl}" download title="${escapeHtml(vol.jar)}">&darr; .JAR</a>
-            <a class="j2me-dl-btn" href="${jadUrl}" download title="${escapeHtml(vol.jad)}">&darr; .JAD</a>
+            <a class="j2me-dl-btn${primaryCls}" href="${jarUrl}" download="${escapeHtml(vol.jar)}" title="${escapeHtml(vol.jar)}">&darr; .JAR</a>
+            <a class="j2me-dl-btn" href="${jadUrl}" download="${escapeHtml(vol.jad)}" title="${escapeHtml(vol.jad)}">&darr; .JAD</a>
           </div>
         </div>`;
     })
