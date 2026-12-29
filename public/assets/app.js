@@ -52,6 +52,7 @@ const state = {
   j2meCatalogPromise: null,
   pdfCatalogMap: null,
   pdfCatalogPromise: null,
+  navToken: 0,
 };
 
 // ==================== DOM Elements ====================
@@ -396,11 +397,39 @@ function getAdjacentChapter(dir) {
   }
 }
 
+function renderChapterChrome(bookMeta) {
+  const isPsalm = bookMeta.id === 19;
+  const chWord = isPsalm ? state.meta.psalmLabel : state.meta.chapterLabel;
+  const shortRef = `${bookMeta.name} ${state.chapter}`;
+
+  els.currentRefLabel.textContent = shortRef;
+  els.fsRefLabel.textContent = shortRef;
+  els.translationBadge.textContent = state.meta.translationName;
+  els.chapterTitle.textContent = bookMeta.name;
+  els.chapterSubtitle.textContent = `${chWord} ${state.chapter} / ${bookMeta.chapters}`;
+  document.title = `${shortRef} — ${state.meta.nativeName} | theholybible.site`;
+
+  const prev = getAdjacentChapter(-1);
+  const next = getAdjacentChapter(1);
+  els.btnPrevChapter.disabled = !prev;
+  els.fsPrevChapter.disabled = !prev;
+  els.prevChapterLabel.textContent = prev ? `${prev.bookName} ${prev.chapter}` : "—";
+
+  els.btnNextChapter.disabled = !next;
+  els.fsNextChapter.disabled = !next;
+  els.nextChapterLabel.textContent = next ? `${next.bookName} ${next.chapter}` : "—";
+}
+
 async function navigateTo(langCode, bookId, chapter, { verse = null, replaceUrl = false, scrollTop = true } = {}) {
   clearVerseSelection();
+  const token = ++state.navToken;
 
   const langChanged = !state.meta || state.langCode !== langCode;
   state.langCode = langCode;
+  const requestedBookId = bookId || 1;
+
+  // Запускаем загрузку книги параллельно с meta.json для мгновенного переключения языка
+  const preBookPromise = loadBook(langCode, requestedBookId).catch(() => null);
 
   if (langChanged) {
     els.versesContainer.innerHTML = `
@@ -409,8 +438,11 @@ async function navigateTo(langCode, bookId, chapter, { verse = null, replaceUrl 
         <div class="sk-line w85"></div><div class="sk-line w95"></div><div class="sk-line w75"></div>
       </div>`;
     try {
-      state.meta = await loadMeta(langCode);
+      const meta = await loadMeta(langCode);
+      if (token !== state.navToken) return;
+      state.meta = meta;
     } catch (err) {
+      if (token !== state.navToken) return;
       els.versesContainer.innerHTML = `<div class="empty-state">${escapeHtml(state.ui.loadError)}</div>`;
       return;
     }
@@ -436,6 +468,8 @@ async function navigateTo(langCode, bookId, chapter, { verse = null, replaceUrl 
   state.expandedBookId = state.bookId;
   state.targetVerse = verse;
 
+  // Сразу обновляем заголовок главы, название перевода и кнопки «Предыдущая / Следующая»
+  renderChapterChrome(bookMeta);
   updateUrl(replaceUrl);
   saveLastPosition();
   if (state.sidebarSearchQuery.trim()) {
@@ -451,33 +485,28 @@ async function navigateTo(langCode, bookId, chapter, { verse = null, replaceUrl 
   }
 
   try {
-    const bookData = await loadBook(state.langCode, state.bookId);
+    const bookData =
+      bookMeta.id === requestedBookId
+        ? (await preBookPromise) || (await loadBook(state.langCode, state.bookId))
+        : await loadBook(state.langCode, state.bookId);
+    if (token !== state.navToken) return;
     renderChapter(bookMeta, bookData);
     if (scrollTop && !verse) {
       window.scrollTo({ top: 0, behavior: "instant" });
     }
-    // Тихо предзагружаем следующую книгу на границе глав для мгновенного перелистывания
     const nextAdj = getAdjacentChapter(1);
     if (nextAdj && nextAdj.bookId !== state.bookId) {
       loadBook(state.langCode, nextAdj.bookId).catch(() => {});
     }
   } catch (err) {
+    if (token !== state.navToken) return;
     els.versesContainer.innerHTML = `<div class="empty-state">${escapeHtml(state.ui.loadError)}</div>`;
   }
 }
 
 function renderChapter(bookMeta, bookData) {
+  renderChapterChrome(bookMeta);
   const verses = bookData.chapters[String(state.chapter)] || [];
-  const isPsalm = bookMeta.id === 19;
-  const chWord = isPsalm ? state.meta.psalmLabel : state.meta.chapterLabel;
-  const shortRef = `${bookMeta.name} ${state.chapter}`;
-
-  els.currentRefLabel.textContent = shortRef;
-  els.fsRefLabel.textContent = shortRef;
-  els.translationBadge.textContent = state.meta.translationName;
-  els.chapterTitle.textContent = bookMeta.name;
-  els.chapterSubtitle.textContent = `${chWord} ${state.chapter} / ${bookMeta.chapters}`;
-  document.title = `${shortRef} — ${state.meta.nativeName} | theholybible.site`;
 
   const bookmarkedSet = new Set(
     state.bookmarks
@@ -506,17 +535,6 @@ function renderChapter(bookMeta, bookData) {
   }
   els.versesContainer.innerHTML = "";
   els.versesContainer.appendChild(frag);
-
-  // Prev/Next buttons
-  const prev = getAdjacentChapter(-1);
-  const next = getAdjacentChapter(1);
-  els.btnPrevChapter.disabled = !prev;
-  els.fsPrevChapter.disabled = !prev;
-  els.prevChapterLabel.textContent = prev ? `${prev.bookName} ${prev.chapter}` : "—";
-
-  els.btnNextChapter.disabled = !next;
-  els.fsNextChapter.disabled = !next;
-  els.nextChapterLabel.textContent = next ? `${next.bookName} ${next.chapter}` : "—";
 
   // Target verse highlight & scroll
   if (state.targetVerse) {
