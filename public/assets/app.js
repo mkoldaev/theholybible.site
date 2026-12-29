@@ -1,4 +1,4 @@
-import { BROWSER_LOCALE_MAP, getUiStrings } from "./i18n.js?v=2";
+import { BROWSER_LOCALE_MAP, getUiStrings } from "./i18n.js?v=3";
 import { FullTextSearchIndex } from "./search_engine.js?v=4";
 
 const STORAGE_KEYS = {
@@ -1453,21 +1453,21 @@ function buildPdfRowHtml(langCode, entry) {
   const pdfUrl = `/pdf/${codeEnc}/${encodeURIComponent(fileName)}`;
   const metaParts = [
     formatJ2meSize(entry.size),
-    entry.pages ? `${entry.pages} ${state.ui.pdfPages}` : "",
-    entry.bookmarks ? `${entry.bookmarks} ${state.ui.pdfBookmarks}` : "",
+    entry.pages ? `${entry.pages} ${state.ui.pdfPages || "pages"}` : "",
+    entry.bookmarks ? `${entry.bookmarks} ${state.ui.pdfBookmarks || "bookmarks"}` : "",
   ].filter(Boolean);
 
   return `
     <div class="j2me-vol-row">
       <div class="j2me-vol-info">
-        <span class="j2me-vol-name">${escapeHtml(state.ui.j2meFull)}</span>
+        <span class="j2me-vol-name">${escapeHtml(state.ui.j2meFull || "Full Bible (66 books)")}</span>
         <span class="j2me-vol-meta">
           <span>${escapeHtml(metaParts.join(" · "))}</span>
         </span>
       </div>
       <div class="j2me-vol-actions">
         <a class="j2me-dl-btn primary" href="${pdfUrl}" download="${escapeHtml(fileName)}" title="${escapeHtml(fileName)}">&darr; .PDF</a>
-        <a class="j2me-dl-btn" href="${pdfUrl}" target="_blank" rel="noopener">${escapeHtml(state.ui.pdfOpen)}</a>
+        <a class="j2me-dl-btn" href="${pdfUrl}" target="_blank" rel="noopener">${escapeHtml(state.ui.pdfOpen || "Open PDF")}</a>
       </div>
     </div>`;
 }
@@ -1475,7 +1475,10 @@ function buildPdfRowHtml(langCode, entry) {
 async function renderPdfModal(langCode) {
   if (!els.pdfModalBody) return;
   const nativeTitle = state.meta?.nativeName || langCode.toUpperCase();
-  if (els.pdfModalTitle) els.pdfModalTitle.textContent = state.ui.pdfTitle;
+  const pdfTitle = state.ui.pdfTitle || "Download Bible in PDF";
+  const pdfDesc = state.ui.pdfDesc || "Offline book-format PDF (B5, 66 books) with left sidebar bookmarks and full-text search.";
+  const pdfAllLink = state.ui.pdfAllLink || "All 110 languages (PDF)";
+  if (els.pdfModalTitle) els.pdfModalTitle.textContent = pdfTitle;
   if (els.pdfModalSub) els.pdfModalSub.textContent = `${nativeTitle} (${langCode.toUpperCase()}) · B5 · .PDF`;
   els.pdfModalBody.innerHTML = `<div class="empty-state">Loading...</div>`;
 
@@ -1483,9 +1486,9 @@ async function renderPdfModal(langCode) {
   const codeEnc = encodeURIComponent(langCode);
   if (!map || !map.has(langCode)) {
     els.pdfModalBody.innerHTML = `
-      <p class="j2me-modal-desc">${escapeHtml(state.ui.pdfDesc)}</p>
+      <p class="j2me-modal-desc">${escapeHtml(pdfDesc)}</p>
       <div class="j2me-card-foot">
-        <a href="/pdf/#${codeEnc}">${escapeHtml(state.ui.pdfAllLink)} &rarr;</a>
+        <a href="/pdf/#${codeEnc}">${escapeHtml(pdfAllLink)} &rarr;</a>
       </div>`;
     return;
   }
@@ -1493,18 +1496,21 @@ async function renderPdfModal(langCode) {
   const entry = map.get(langCode);
   const rowHtml = buildPdfRowHtml(langCode, entry);
   els.pdfModalBody.innerHTML = `
-    <p class="j2me-modal-desc">${escapeHtml(state.ui.pdfDesc)}</p>
+    <p class="j2me-modal-desc">${escapeHtml(pdfDesc)}</p>
     <div class="j2me-vols">${rowHtml}</div>
     <div class="j2me-card-foot">
       <a href="https://github.com/mkoldaev/BiblePDF" target="_blank" rel="noopener">GitHub (BiblePDF) &rarr;</a>
-      <a href="/pdf/#${codeEnc}">${escapeHtml(state.ui.pdfAllLink)} &rarr;</a>
+      <a href="/pdf/#${codeEnc}">${escapeHtml(pdfAllLink)} &rarr;</a>
     </div>`;
 }
 
 async function renderPdfCard(langCode) {
   const nativeTitle = state.meta?.nativeName || langCode.toUpperCase();
+  const pdfTitle = state.ui.pdfTitle || "Download Bible in PDF";
+  const pdfDesc = state.ui.pdfDesc || "Offline book-format PDF (B5, 66 books) with left sidebar bookmarks and full-text search.";
+  const pdfAllLink = state.ui.pdfAllLink || "All 110 languages (PDF)";
   if (els.sidebarPdfLabel) {
-    els.sidebarPdfLabel.textContent = `${state.ui.pdfTitle} (${langCode.toUpperCase()})`;
+    els.sidebarPdfLabel.textContent = `${pdfTitle} (${langCode.toUpperCase()})`;
   }
   if (!els.pdfCard) return;
   const map = await ensurePdfCatalog();
@@ -1530,14 +1536,14 @@ async function renderPdfCard(langCode) {
         </svg>
       </span>
       <div>
-        <h2 class="j2me-title">${escapeHtml(state.ui.pdfTitle)} &mdash; ${escapeHtml(nativeTitle)}</h2>
-        <p class="j2me-desc">${escapeHtml(state.ui.pdfDesc)}</p>
+        <h2 class="j2me-title">${escapeHtml(pdfTitle)} &mdash; ${escapeHtml(nativeTitle)}</h2>
+        <p class="j2me-desc">${escapeHtml(pdfDesc)}</p>
       </div>
     </div>
     <div class="j2me-vols">${rowHtml}</div>
     <div class="j2me-card-foot">
       <a href="https://github.com/mkoldaev/BiblePDF" target="_blank" rel="noopener">GitHub (BiblePDF) &rarr;</a>
-      <a href="/pdf/#${codeEnc}">${escapeHtml(state.ui.pdfAllLink)} &rarr;</a>
+      <a href="/pdf/#${codeEnc}">${escapeHtml(pdfAllLink)} &rarr;</a>
     </div>`;
   els.pdfCard.classList.remove("hidden");
 }
