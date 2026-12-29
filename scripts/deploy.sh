@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-REMOTE_HOST="${DEPLOY_HOST:-kolda}"
+REMOTE_HOST="${DEPLOY_HOST:-kolda2}"
 REMOTE_WEB_DIR="/var/www/theholybible.site"
 REMOTE_NGINX_CONF="/home/max/mygit/nginx-conf.d/theholybible.site.conf"
 
@@ -12,7 +12,7 @@ if [ ! -f "$ROOT_DIR/public/data/languages.json" ] || [ ! -d "$ROOT_DIR/public/d
 fi
 
 echo "Синхронизация файлов сайта на $REMOTE_HOST:$REMOTE_WEB_DIR ..."
-rsync -az --delete --exclude=/j2me/ --stats \
+rsync -az --delete --exclude=/j2me/ --exclude=/pdf/ --stats \
   "$ROOT_DIR/public/" \
   "$REMOTE_HOST:$REMOTE_WEB_DIR/"
 

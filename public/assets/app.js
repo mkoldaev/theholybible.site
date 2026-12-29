@@ -50,6 +50,8 @@ const state = {
   ui: getUiStrings("en"),
   j2meCatalogMap: null,
   j2meCatalogPromise: null,
+  pdfCatalogMap: null,
+  pdfCatalogPromise: null,
 };
 
 // ==================== DOM Elements ====================
@@ -57,7 +59,9 @@ const $ = (id) => document.getElementById(id);
 const els = {
   brandLink: $("brandLink"),
   brandTitle: $("brandTitle"),
+  footerPdfLink: $("footerPdfLink"),
   footerJ2meLink: $("footerJ2meLink"),
+  pdfCard: $("pdfCard"),
   j2meCard: $("j2meCard"),
   currentRefLabel: $("currentRefLabel"),
   currentLangLabel: $("currentLangLabel"),
@@ -70,6 +74,9 @@ const els = {
   btnOpenAppearance: $("btnOpenAppearance"),
   btnOpenSearch: $("btnOpenSearch"),
   btnOpenBookmarks: $("btnOpenBookmarks"),
+  btnOpenPdf: $("btnOpenPdf"),
+  btnSidebarPdf: $("btnSidebarPdf"),
+  sidebarPdfLabel: $("sidebarPdfLabel"),
   btnOpenJ2me: $("btnOpenJ2me"),
   btnSidebarJ2me: $("btnSidebarJ2me"),
   sidebarJ2meLabel: $("sidebarJ2meLabel"),
@@ -131,6 +138,10 @@ const els = {
   searchResults: $("searchResults"),
   bookmarksModal: $("bookmarksModal"),
   bookmarksList: $("bookmarksList"),
+  pdfModal: $("pdfModal"),
+  pdfModalTitle: $("pdfModalTitle"),
+  pdfModalSub: $("pdfModalSub"),
+  pdfModalBody: $("pdfModalBody"),
   j2meModal: $("j2meModal"),
   j2meModalTitle: $("j2meModalTitle"),
   j2meModalSub: $("j2meModalSub"),
@@ -409,9 +420,13 @@ async function navigateTo(langCode, bookId, chapter, { verse = null, replaceUrl 
     applyUiTranslations();
     els.brandTitle.textContent = state.meta.iconLabel || "The Holy Bible";
     els.currentLangLabel.innerHTML = `<span class="lang-full-text">${escapeHtml(state.meta.nativeName)}</span><span class="lang-short-code">${escapeHtml(state.langCode.toUpperCase())}</span>`;
+    if (els.footerPdfLink) {
+      els.footerPdfLink.href = `/pdf/#${encodeURIComponent(state.langCode)}`;
+    }
     if (els.footerJ2meLink) {
       els.footerJ2meLink.href = `/j2me/#${encodeURIComponent(state.langCode)}`;
     }
+    renderPdfCard(langCode);
     renderJ2meCard(langCode);
   }
 
@@ -1309,6 +1324,19 @@ function bindEvents() {
     openModal("bookmarksModal");
   });
 
+  // PDF Download Modal (topbar & sidebar)
+  const openPdfDownloadModal = () => {
+    closeMobileSidebar();
+    renderPdfModal(state.langCode);
+    openModal("pdfModal");
+  };
+  if (els.btnOpenPdf) {
+    els.btnOpenPdf.addEventListener("click", openPdfDownloadModal);
+  }
+  if (els.btnSidebarPdf) {
+    els.btnSidebarPdf.addEventListener("click", openPdfDownloadModal);
+  }
+
   // J2ME Feature Phone Download Modal (topbar & sidebar)
   const openJ2meDownloadModal = () => {
     closeMobileSidebar();
@@ -1401,6 +1429,119 @@ function bindEvents() {
 }
 
 // ==================== Bootstrap ====================
+async function ensurePdfCatalog() {
+  if (state.pdfCatalogMap) return state.pdfCatalogMap;
+  if (!state.pdfCatalogPromise) {
+    state.pdfCatalogPromise = fetchJson("/pdf/catalog.json?v=1.0.0")
+      .then((cat) => {
+        state.pdfVersion = cat.version || "1.0.0";
+        const map = new Map();
+        for (const item of cat.languages || []) {
+          map.set(item.code, item);
+        }
+        state.pdfCatalogMap = map;
+        return map;
+      })
+      .catch(() => null);
+  }
+  return state.pdfCatalogPromise;
+}
+
+function buildPdfRowHtml(langCode, entry) {
+  const codeEnc = encodeURIComponent(langCode);
+  const fileName = entry.file || `${langCode}bible.pdf`;
+  const pdfUrl = `/pdf/${codeEnc}/${encodeURIComponent(fileName)}`;
+  const metaParts = [
+    formatJ2meSize(entry.size),
+    entry.pages ? `${entry.pages} ${state.ui.pdfPages}` : "",
+    entry.bookmarks ? `${entry.bookmarks} ${state.ui.pdfBookmarks}` : "",
+  ].filter(Boolean);
+
+  return `
+    <div class="j2me-vol-row">
+      <div class="j2me-vol-info">
+        <span class="j2me-vol-name">${escapeHtml(state.ui.j2meFull)}</span>
+        <span class="j2me-vol-meta">
+          <span>${escapeHtml(metaParts.join(" · "))}</span>
+        </span>
+      </div>
+      <div class="j2me-vol-actions">
+        <a class="j2me-dl-btn primary" href="${pdfUrl}" download="${escapeHtml(fileName)}" title="${escapeHtml(fileName)}">&darr; .PDF</a>
+        <a class="j2me-dl-btn" href="${pdfUrl}" target="_blank" rel="noopener">${escapeHtml(state.ui.pdfOpen)}</a>
+      </div>
+    </div>`;
+}
+
+async function renderPdfModal(langCode) {
+  if (!els.pdfModalBody) return;
+  const nativeTitle = state.meta?.nativeName || langCode.toUpperCase();
+  if (els.pdfModalTitle) els.pdfModalTitle.textContent = state.ui.pdfTitle;
+  if (els.pdfModalSub) els.pdfModalSub.textContent = `${nativeTitle} (${langCode.toUpperCase()}) · B5 · .PDF`;
+  els.pdfModalBody.innerHTML = `<div class="empty-state">Loading...</div>`;
+
+  const map = await ensurePdfCatalog();
+  const codeEnc = encodeURIComponent(langCode);
+  if (!map || !map.has(langCode)) {
+    els.pdfModalBody.innerHTML = `
+      <p class="j2me-modal-desc">${escapeHtml(state.ui.pdfDesc)}</p>
+      <div class="j2me-card-foot">
+        <a href="/pdf/#${codeEnc}">${escapeHtml(state.ui.pdfAllLink)} &rarr;</a>
+      </div>`;
+    return;
+  }
+
+  const entry = map.get(langCode);
+  const rowHtml = buildPdfRowHtml(langCode, entry);
+  els.pdfModalBody.innerHTML = `
+    <p class="j2me-modal-desc">${escapeHtml(state.ui.pdfDesc)}</p>
+    <div class="j2me-vols">${rowHtml}</div>
+    <div class="j2me-card-foot">
+      <a href="https://github.com/mkoldaev/BiblePDF" target="_blank" rel="noopener">GitHub (BiblePDF) &rarr;</a>
+      <a href="/pdf/#${codeEnc}">${escapeHtml(state.ui.pdfAllLink)} &rarr;</a>
+    </div>`;
+}
+
+async function renderPdfCard(langCode) {
+  const nativeTitle = state.meta?.nativeName || langCode.toUpperCase();
+  if (els.sidebarPdfLabel) {
+    els.sidebarPdfLabel.textContent = `${state.ui.pdfTitle} (${langCode.toUpperCase()})`;
+  }
+  if (!els.pdfCard) return;
+  const map = await ensurePdfCatalog();
+  if (!map || state.langCode !== langCode) return;
+
+  const entry = map.get(langCode);
+  if (!entry) {
+    els.pdfCard.classList.add("hidden");
+    return;
+  }
+
+  const codeEnc = encodeURIComponent(langCode);
+  const rowHtml = buildPdfRowHtml(langCode, entry);
+
+  els.pdfCard.innerHTML = `
+    <div class="j2me-card-head">
+      <span class="j2me-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+          <line x1="9" y1="13" x2="15" y2="13"/>
+          <line x1="9" y1="17" x2="13" y2="17"/>
+        </svg>
+      </span>
+      <div>
+        <h2 class="j2me-title">${escapeHtml(state.ui.pdfTitle)} &mdash; ${escapeHtml(nativeTitle)}</h2>
+        <p class="j2me-desc">${escapeHtml(state.ui.pdfDesc)}</p>
+      </div>
+    </div>
+    <div class="j2me-vols">${rowHtml}</div>
+    <div class="j2me-card-foot">
+      <a href="https://github.com/mkoldaev/BiblePDF" target="_blank" rel="noopener">GitHub (BiblePDF) &rarr;</a>
+      <a href="/pdf/#${codeEnc}">${escapeHtml(state.ui.pdfAllLink)} &rarr;</a>
+    </div>`;
+  els.pdfCard.classList.remove("hidden");
+}
+
 async function ensureJ2meCatalog() {
   if (state.j2meCatalogMap) return state.j2meCatalogMap;
   if (!state.j2meCatalogPromise) {
